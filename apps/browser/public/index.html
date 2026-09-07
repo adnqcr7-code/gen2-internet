@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="GEN2 Browser — a content-addressed web client. No accounts, no tracking." />
+  <title>GEN2 Browser</title>
+  <link rel="stylesheet" href="/ui/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <p style="padding: 40px; font-family: system-ui, sans-serif; color: #b9c6e4;">
+      Loading GEN2 Browser…
+    </p>
+  </div>
+  <noscript>
+    <p style="padding: 40px; font-family: system-ui, sans-serif;">
+      GEN2 Browser needs JavaScript. The underlying node API still works without it:
+      try <a href="/health">/health</a>, <a href="/api/cids">/api/cids</a>.
+    </p>
+  </noscript>
+  <script type="module" src="/ui/main.js"></script>
+</body>
+</html>

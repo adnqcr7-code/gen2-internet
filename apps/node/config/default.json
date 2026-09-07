@@ -1,0 +1,18 @@
+{
+  "network": {
+    "port": 4780,
+    "maxPeers": 64
+  },
+  "storage": {
+    "directory": "./data",
+    "quotaBytes": 1073741824
+  },
+  "security": {
+    "requestsPerMinute": 120,
+    "quarantineEnabled": true
+  },
+  "payments": {
+    "enabled": true,
+    "voluntaryOnly": true
+  }
+}

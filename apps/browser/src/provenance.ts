@@ -1,0 +1,105 @@
+/**
+ * Provenance: signed JSON envelopes for published content.
+ *
+ * A signed publish wraps the author's bytes in:
+ *   { "g2signed": 1, "did": "did:gen2:…", "sig": "<base64>",
+ *     "data": "<base64>", "label": "…" }
+ * The bridge stores the envelope bytes like any other content; readers
+ * detect the envelope, verify the signature over the inner bytes, and
+ * display authorship. Unsigned content stays a first-class citizen.
+ */
+
+import { decodeText, encodeText, fromBase64, toBase64, verifyBytesAgainstCid } from './content.ts';
+import { verifyForDid } from './identity.ts';
+import { isDid } from './security.ts';
+
+export const ENVELOPE_MARKER = 'g2signed';
+
+export interface SignedEnvelope {
+  g2signed: 1;
+  did: string;
+  sig: string;
+  data: string;
+  label?: string;
+}
+
+export type ProvenanceStatus =
+  | { kind: 'unsigned' }
+  | { kind: 'signed-verified'; did: string; label?: string }
+  | { kind: 'signed-invalid'; did: string; reason: string }
+  | { kind: 'malformed'; reason: string };
+
+/** Wrap raw bytes in a signed envelope. */
+export function buildEnvelope(
+  data: Uint8Array,
+  did: string,
+  signature: Uint8Array,
+  label?: string,
+): Uint8Array {
+  const envelope: SignedEnvelope = {
+    g2signed: 1,
+    did,
+    sig: toBase64(signature),
+    data: toBase64(data),
+    ...(label ? { label } : {}),
+  };
+  return encodeText(JSON.stringify(envelope));
+}
+
+/** Try to parse stored bytes as a signed envelope; null when unsigned. */
+export function parseEnvelope(bytes: Uint8Array): SignedEnvelope | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decodeText(bytes));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const env = parsed as Partial<SignedEnvelope>;
+  if (env.g2signed !== 1) return null;
+  if (typeof env.did !== 'string' || typeof env.sig !== 'string') return null;
+  if (typeof env.data !== 'string') return null;
+  return env as SignedEnvelope;
+}
+
+/** Unwrap the inner payload bytes of an envelope (throws when corrupt). */
+export function envelopePayload(env: SignedEnvelope): Uint8Array {
+  return fromBase64(env.data);
+}
+
+/**
+ * Full provenance check for stored bytes:
+ * integrity (cid match) is assumed already checked by the caller;
+ * this resolves authorship.
+ */
+export async function checkProvenance(bytes: Uint8Array): Promise<ProvenanceStatus> {
+  const env = parseEnvelope(bytes);
+  if (!env) return { kind: 'unsigned' };
+  if (!isDid(env.did)) return { kind: 'malformed', reason: 'envelope has an invalid did' };
+  let payload: Uint8Array;
+  let signature: Uint8Array;
+  try {
+    payload = envelopePayload(env);
+    signature = fromBase64(env.sig);
+  } catch {
+    return { kind: 'malformed', reason: 'envelope base64 is corrupt' };
+  }
+  if (signature.byteLength !== 64) {
+    return { kind: 'signed-invalid', did: env.did, reason: 'signature must be 64 bytes' };
+  }
+  const ok = await verifyForDid(env.did, payload, signature);
+  if (!ok) return { kind: 'signed-invalid', did: env.did, reason: 'signature mismatch' };
+  return { kind: 'signed-verified', did: env.did, label: env.label };
+}
+
+/** Integrity + provenance in one call for the viewer. */
+export async function verifyStoredBytes(
+  bytes: Uint8Array,
+  expectedCid: string,
+): Promise<{ integrityOk: boolean; provenance: ProvenanceStatus }> {
+  const integrityOk = await verifyBytesAgainstCid(bytes, expectedCid);
+  if (!integrityOk) {
+    return { integrityOk, provenance: { kind: 'malformed', reason: 'bytes do not match cid' } };
+  }
+  return { integrityOk, provenance: await checkProvenance(bytes) };
+}

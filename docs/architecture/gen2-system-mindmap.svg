@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 950" width="1360" height="950" font-family="Segoe UI, system-ui, sans-serif">
+  <defs>
+    <radialGradient id="hubGrad" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="1360" height="950" fill="#f8fafc"/>
+
+  <!-- root connector lines -->
+  <g stroke="#cbd5e1" stroke-width="2" fill="none">
+    <path d="M 815 480 L 765 480"/>
+    <path d="M 585 480 L 425 480"/>
+    <path d="M 745 450 Q 730 400 760 350"/>
+    <path d="M 660 450 Q 640 395 640 355"/>
+    <path d="M 655 515 Q 645 575 640 630"/>
+    <path d="M 745 520 Q 760 580 770 630"/>
+  </g>
+
+  <!-- HUB -->
+  <rect x="585" y="445" width="250" height="70" rx="14" fill="url(#hubGrad)"/>
+  <text x="710" y="472" text-anchor="middle" fill="#ffffff" font-size="19" font-weight="700">GEN2 Internet</text>
+  <text x="710" y="496" text-anchor="middle" fill="#94a3b8" font-size="12">Overlay on today's internet — content-addressed</text>
+
+  <!-- ============ BRANCH 1: Content Identity (NE) ============ -->
+  <rect x="760" y="306" width="210" height="54" rx="12" fill="#0d9488"/>
+  <text x="865" y="333" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="600">Content Identity</text>
+  <g stroke="#0d9488" stroke-width="1.5">
+    <rect x="850" y="80"  width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="850" y="165" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="850" y="250" width="310" height="40" rx="10" fill="#ffffff"/>
+  </g>
+  <g fill="#0f172a" font-size="13" text-anchor="middle">
+    <text x="1005" y="100" dominant-baseline="central">cid = g2 + base32(sha256(bytes))</text>
+    <text x="1005" y="185" dominant-baseline="central">Immutable: bytes cannot change</text>
+    <text x="1005" y="270" dominant-baseline="central">Dedupe: same bytes = same cid</text>
+  </g>
+
+  <!-- ============ BRANCH 2: Wire Protocol (NW) ============ -->
+  <rect x="425" y="306" width="210" height="54" rx="12" fill="#2563eb"/>
+  <text x="530" y="333" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="600">Wire Protocol</text>
+  <g stroke="#2563eb" stroke-width="1.5">
+    <rect x="200" y="80"  width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="200" y="165" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="200" y="250" width="310" height="40" rx="10" fill="#ffffff"/>
+  </g>
+  <g fill="#0f172a" font-size="13" text-anchor="middle">
+    <text x="355" y="100" dominant-baseline="central">Envelope codec: encode / decode / verify</text>
+    <text x="355" y="185" dominant-baseline="central">Frames: 4-byte length prefix + payload</text>
+    <text x="355" y="270" dominant-baseline="central">Max frame size: 64 MiB</text>
+  </g>
+
+  <!-- ============ BRANCH 3: Storage (W) ============ -->
+  <rect x="425" y="453" width="210" height="54" rx="12" fill="#d97706"/>
+  <text x="530" y="480" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="600">Storage</text>
+  <g stroke="#d97706" stroke-width="1.5">
+    <rect x="110" y="400" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="110" y="500" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="110" y="600" width="310" height="40" rx="10" fill="#ffffff"/>
+  </g>
+  <g fill="#0f172a" font-size="13" text-anchor="middle">
+    <text x="265" y="420" dominant-baseline="central">ContentStore (in-memory): cid → bytes</text>
+    <text x="265" y="520" dominant-baseline="central">Quota: byte + item limits</text>
+    <text x="265" y="620" dominant-baseline="central">Integrity re-verified on read</text>
+  </g>
+
+  <!-- ============ BRANCH 4: Security (SW) ============ -->
+  <rect x="425" y="600" width="210" height="54" rx="12" fill="#e11d48"/>
+  <text x="530" y="627" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="600">Security</text>
+  <g stroke="#e11d48" stroke-width="1.5">
+    <rect x="245" y="660" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="245" y="745" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="245" y="830" width="310" height="40" rx="10" fill="#ffffff"/>
+  </g>
+  <g fill="#0f172a" font-size="13" text-anchor="middle">
+    <text x="400" y="680" dominant-baseline="central">RateLimiter per caller key</text>
+    <text x="400" y="765" dominant-baseline="central">Payload cap (8 MiB default)</text>
+    <text x="400" y="850" dominant-baseline="central">Immutable cache headers for CDNs</text>
+  </g>
+
+  <!-- ============ BRANCH 5: HTTP Bridge (E, live) ============ -->
+  <rect x="765" y="453" width="210" height="54" rx="12" fill="#7c3aed"/>
+  <text x="870" y="480" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="600">HTTP Bridge</text>
+  <g stroke="#7c3aed" stroke-width="1.5">
+    <rect x="980" y="384" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="980" y="460" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="980" y="536" width="310" height="40" rx="10" fill="#ffffff"/>
+  </g>
+  <g fill="#0f172a" font-size="13" text-anchor="middle">
+    <text x="1135" y="404" dominant-baseline="central">POST /api/publish  →  returns { cid, url }</text>
+    <text x="1135" y="480" dominant-baseline="central">GET /c/:cid  →  verified bytes, cacheable</text>
+    <text x="1135" y="556" dominant-baseline="central">GET /health  →  liveness for LB / probes</text>
+  </g>
+  <!-- LIVE badge -->
+  <rect x="795" y="385" width="180" height="30" rx="15" fill="#fbbf24"/>
+  <text x="885" y="400" text-anchor="middle" fill="#78350f" font-size="13" font-weight="700" dominant-baseline="central">LIVE   ·   npm run dev</text>
+
+  <!-- ============ BRANCH 6: Roadmap (SE) ============ -->
+  <rect x="765" y="600" width="210" height="54" rx="12" fill="#64748b"/>
+  <text x="870" y="627" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="600">Roadmap</text>
+  <g stroke="#64748b" stroke-width="1.5">
+    <rect x="850" y="660" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="850" y="745" width="310" height="40" rx="10" fill="#ffffff"/>
+    <rect x="850" y="830" width="310" height="40" rx="10" fill="#ffffff"/>
+  </g>
+  <g fill="#0f172a" font-size="13" text-anchor="middle">
+    <text x="1005" y="680" dominant-baseline="central">Peer protocol + discovery (DHT/gossip)</text>
+    <text x="1005" y="765" dominant-baseline="central">Identity, signatures, provenance</text>
+    <text x="1005" y="850" dominant-baseline="central">Replication, persistence, payments</text>
+  </g>
+
+  <!-- footer -->
+  <text x="680" y="915" text-anchor="middle" fill="#475569" font-size="13">
+    Reuses TCP/IP · DNS · HTTP(S) · CDN — no new cables.  Checks: npm run build / npm test (50 passing) / npm run lint
+  </text>
+</svg>

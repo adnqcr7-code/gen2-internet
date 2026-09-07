@@ -1,0 +1,20 @@
+{
+  "name": "gen2-internet",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --pretty false",
+    "test": "node scripts/test-runner.mjs",
+    "lint": "node scripts/lint.mjs",
+    "dev": "node apps/node/src/start.ts",
+    "demo": "node apps/node/src/quickstart.ts",
+    "placeholders": "node scripts/placeholders.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,85 @@
+/* GEN2 Browser — base: reset, tokens, typography. */
+
+:root {
+  --bg-0: #070b16;
+  --bg-1: #0c1322;
+  --bg-2: #111a2e;
+  --bg-3: #16213a;
+  --line: #223052;
+  --line-soft: #182642;
+  --ink-0: #eef3ff;
+  --ink-1: #b9c6e4;
+  --ink-2: #7d8db1;
+  --cyan: #22d3ee;
+  --cyan-dim: #0e7490;
+  --violet: #a78bfa;
+  --violet-deep: #6d28d9;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --bad: #fb7185;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 18px;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", "SF Mono",
+    Menlo, Consolas, monospace;
+  --shadow-pop: 0 12px 40px rgba(2, 6, 18, 0.65);
+  --glow-cyan: 0 0 18px rgba(34, 211, 238, 0.45);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  font-family: var(--font-body);
+  color: var(--ink-0);
+  background:
+    radial-gradient(1100px 500px at 85% -10%, rgba(109, 40, 217, 0.28), transparent 60%),
+    radial-gradient(900px 480px at -10% 10%, rgba(34, 211, 238, 0.14), transparent 55%),
+    linear-gradient(180deg, var(--bg-0), var(--bg-1) 55%, var(--bg-0));
+  background-attachment: fixed;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--cyan);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code,
+.mono {
+  font-family: var(--font-mono);
+}
+
+::selection {
+  background: rgba(34, 211, 238, 0.35);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+  border-radius: 6px;
+}

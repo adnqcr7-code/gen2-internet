@@ -1,0 +1,16 @@
+{
+  "files": [],
+  "references": [
+    {"path": "./packages/common"},
+    {"path": "./packages/protocol"},
+    {"path": "./packages/identity"},
+    {"path": "./packages/storage"},
+    {"path": "./packages/discovery"},
+    {"path": "./packages/security"},
+    {"path": "./packages/provenance"},
+    {"path": "./packages/payments"},
+    {"path": "./packages/sdk"},
+    {"path": "./apps/node"},
+    {"path": "./apps/browser"}
+  ]
+}

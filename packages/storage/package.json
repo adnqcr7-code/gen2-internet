@@ -1,0 +1,8 @@
+{
+  "name": "@gen2/storage",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "type": "module"
+}
