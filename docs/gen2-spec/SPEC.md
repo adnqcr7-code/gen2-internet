@@ -242,6 +242,18 @@ authors who choose to declare it via the SDK; the product never promotes,
 requires, or displays it. Discovery stays human: names, tags, search,
 and people you follow.
 
+### L-21. Offline LAN discovery: no internet, no seed, no hosting
+
+**Decision:** nodes on the same local network find each other by UDP
+broadcast hello (port 4546, every 5s, `GEN2_LAN=0` disables; seed
+servers disable it). A hello carries only a random per-boot id and the
+node's HTTP port; listeners build the peer address from the packet's
+source IP, so a hello can only point back at its sender. Discovered
+peers join the PeerBook as source `lan`; gossip, replication, names
+and search then work exactly as online. Hosting/seed is only for
+strangers' first introduction across the world — a house, school or
+neighborhood GEN2 needs neither.
+
 ---
 
 ## Resolved Open Questions
@@ -322,6 +334,11 @@ L-8/L-11 imply public versioned protocol changes; the concrete mechanism
 ---
 
 ## Changelog
+
+- **2026-12-10:** offline LAN mode (L-21): UDP broadcast discovery,
+  on by default for home nodes, off on the seed. Note: this dev sandbox
+  blocks UDP sends, so the two-node LAN test skips there; it needs a
+  real LAN to verify end to end.
 
 - **2026-12-10:** search (L-19): signed title/tags on attestations,
   `GET /api/search` with peer federation, SDK `search()`; verified live

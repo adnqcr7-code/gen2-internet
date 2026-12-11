@@ -12,7 +12,7 @@ import { parsePeerAddress, type PeerAddress } from './peer.ts';
  * node learns addresses, never what an address is.
  */
 
-export type PeerSource = 'manual' | 'seed' | 'announce' | 'gossip';
+export type PeerSource = 'manual' | 'seed' | 'announce' | 'gossip' | 'lan';
 
 export interface KnownPeer {
   address: PeerAddress;

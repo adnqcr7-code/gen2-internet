@@ -38,6 +38,7 @@ const node = new Gen2Node({
   maxStoreItems: process.env.GEN2_MAX_STORE_ITEMS
     ? Number(process.env.GEN2_MAX_STORE_ITEMS)
     : undefined,
+  lan: process.env.GEN2_LAN !== '0',
 });
 const actualPort = await node.listen(port);
 
@@ -81,6 +82,11 @@ if (seedUrls.length > 0) {
 node.bridge.startGossip(gossipMs);
 if (gossipMs > 0) console.log(`Gossip + auto-replication every ${gossipMs}ms (GEN2_GOSSIP_MS=0 disables)`);
 console.log(`Replication factor: ${node.bridge.replicationFactor} copies per cid`);
+console.log(
+  process.env.GEN2_LAN === '0'
+    ? 'LAN discovery: off (GEN2_LAN=0)'
+    : 'LAN discovery: on — nearby GEN2 nodes find each other offline',
+);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {

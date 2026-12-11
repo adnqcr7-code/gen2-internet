@@ -15,3 +15,11 @@ export type { PeerRecord, RouteHint } from './types.ts';export {
   type PeerBookOptions,
   type GossipRoundResult,
 } from './gossip.ts';
+export {
+  LanDiscovery,
+  parseLanHello,
+  lanAddress,
+  LAN_DISCOVERY_PORT,
+  type LanHello,
+  type LanDiscoveryOptions,
+} from './lan.ts';

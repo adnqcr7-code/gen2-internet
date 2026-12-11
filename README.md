@@ -23,7 +23,8 @@ going offline), and signed names (`<did>/blog` mutable pointers only the
 key owner can move — no registrar), and signed publishing (author
 attestations verified against the author's key), and
 persistence (peers, names and claims survive restarts, re-verified on load),
-and search over signed titles/tags with transparent ranking. Still
+search over signed titles/tags with transparent ranking, and offline
+LAN discovery (nearby nodes find each other with no internet at all). Still
 intentionally incomplete: most other subsystems are placeholders.
 
 ## Start

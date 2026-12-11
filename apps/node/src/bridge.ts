@@ -12,8 +12,10 @@ import {
 } from '@gen2/storage';
 import { RateLimiter } from '@gen2/security';
 import {
+  LanDiscovery,
   PeerBook,
   RoutingTable,
+  lanAddress,
   exchangePeers,
   parsePeerAddress,
   type GossipRoundResult,
@@ -54,6 +56,8 @@ export interface BridgeConfig {
   /** Storage quota ceilings (public seed abuse caps). */
   maxStoreBytes?: number;
   maxStoreItems?: number;
+  /** Offline LAN discovery via UDP broadcast (L-21). */
+  lan?: boolean;
 }
 
 const UTF8 = new TextDecoder();
@@ -114,6 +118,8 @@ export class Bridge {
   readonly replicationFactor: number;
   private readonly stateFile?: string;
   private saveTimer?: ReturnType<typeof setTimeout>;
+  private readonly lanEnabled: boolean;
+  private lanDiscovery: LanDiscovery | null = null;
 
   constructor(config: BridgeConfig = {}) {
     this.store = new ContentStore({
@@ -134,6 +140,7 @@ export class Bridge {
     for (const peer of config.peers ?? []) this.peers.add(peer, 'seed');
     this.replicationFactor =
       config.replicationFactor ?? DEFAULT_REPLICATION_FACTOR;
+    this.lanEnabled = config.lan ?? false;
     this.stateFile = config.stateFile;
     if (this.stateFile) this.restoreState();
   }
@@ -513,17 +520,29 @@ export class Bridge {
       });
     });
     server.once('listening', () => {
+      const addr = server.address();
+      const actualPort =
+        typeof addr === 'object' && addr !== null ? addr.port : port;
       // Local default so gossip works out of the box; a public node must
       // set selfAddress / GEN2_SELF_URL to its reachable origin instead.
       if (!this.peers.self) {
-        const addr = server.address();
-        if (typeof addr === 'object' && addr !== null) {
-          this.setSelfAddress(`http://127.0.0.1:${addr.port}`);
-        }
+        const host = this.lanEnabled ? (lanAddress() ?? '127.0.0.1') : '127.0.0.1';
+        this.setSelfAddress(`http://${host}:${actualPort}`);
+      }
+      if (this.lanEnabled && !this.lanDiscovery) {
+        this.lanDiscovery = new LanDiscovery({
+          httpPort: actualPort,
+          onPeer: address => {
+            if (this.peers.add(address, 'lan')) this.scheduleSave();
+          },
+        });
+        this.lanDiscovery.start();
       }
     });
     server.once('close', () => {
       this.stopGossip();
+      this.lanDiscovery?.stop();
+      this.lanDiscovery = null;
       try {
         this.saveStateNow();
       } catch { /* best effort on shutdown */ }

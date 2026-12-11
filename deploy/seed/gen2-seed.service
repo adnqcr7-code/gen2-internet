@@ -9,6 +9,7 @@ WorkingDirectory=/opt/gen2-internet
 Environment=GEN2_PORT=4545
 Environment=GEN2_STORE_DIR=/var/lib/gen2
 Environment=GEN2_GOSSIP_MS=30000
+Environment=GEN2_LAN=0
 Environment=GEN2_MAX_PAYLOAD_BYTES=8388608
 Environment=GEN2_MAX_STORE_BYTES=53687091200
 Environment=GEN2_MAX_STORE_ITEMS=200000
