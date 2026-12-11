@@ -344,6 +344,7 @@ export class App {
     createdAt: number;
     holders?: number;
     name?: string;
+    replies?: number;
   }): HTMLElement {
     const card = document.createElement('article');
     card.className = 'g2-post';
@@ -365,6 +366,7 @@ export class App {
         <span>${when}</span>
         ${typeof post.holders === 'number' ? `<span>${post.holders} cop${post.holders === 1 ? 'y' : 'ies'}</span>` : ''}
         ${post.name ? `<span class="mono">${escapeHtml(post.name.split('/').pop() ?? '')}</span>` : ''}
+        ${post.replies ? `<span>${post.replies} comment${post.replies === 1 ? '' : 's'}</span>` : ''}
       </div>
       ${tags ? `<div class="g2-tags">${tags}</div>` : ''}`;
     const follows = loadFollows();
@@ -464,6 +466,73 @@ export class App {
       every chunk hash-verified. No ads. No tracking. When it ends, it ends —
       nothing autoplays next.</p>`;
     host.appendChild(wrap);
+    host.appendChild(this.commentsSection(cid));
+  }
+
+
+  /** Signed comments under a post/video (L-29). Chronological, no ranking. */
+  private commentsSection(parentCid: string): HTMLElement {
+    const section = document.createElement('section');
+    section.className = 'g2-comments';
+    section.innerHTML = '<h2>Comments</h2><div data-slot="list"><p class="g2-muted">Loading…</p></div>';
+    const list = section.querySelector('[data-slot="list"]') as HTMLElement;
+    const load = async () => {
+      try {
+        const { replies } = await this.client.replies(parentCid);
+        list.innerHTML = replies.length
+          ? replies
+              .map(
+                r => `<article class="g2-comment">
+                  <div class="g2-post-meta"><a class="mono" href="#/person/${encodeURIComponent(r.did)}">${escapeHtml(shortId(r.did))}</a>
+                  <span>${new Date(r.createdAt).toLocaleDateString()}</span></div>
+                  <p>${escapeHtml(r.text ?? '(content not on this node)')}</p></article>`,
+              )
+              .join('')
+          : '<p class="g2-muted">No comments yet. Be the first — signed by you, owned by you.</p>';
+      } catch {
+        list.innerHTML = '<p class="g2-muted">Comments unavailable.</p>';
+      }
+    };
+    void load();
+    const form = document.createElement('div');
+    form.className = 'g2-comment-form';
+    form.innerHTML = `
+      <input type="text" maxlength="500" placeholder="Write a comment…" aria-label="Write a comment" />
+      <button type="button" class="g2-btn primary">Comment</button>
+      <span data-slot="err"></span>`;
+    const input = form.querySelector('input') as HTMLInputElement;
+    const btn = form.querySelector('button') as HTMLButtonElement;
+    btn.addEventListener('click', () => {
+      void (async () => {
+        const err = form.querySelector('[data-slot="err"]') as HTMLElement;
+        const identity = listIdentities().find(
+          i => i.did === this.state.snapshot.activeIdentityDid,
+        );
+        if (!identity) {
+          err.textContent = 'Create an identity first (Identity tab).';
+          return;
+        }
+        const text = input.value.trim();
+        if (!text) return;
+        btn.disabled = true;
+        try {
+          const { cid } = await this.client.publish(encodeText(text));
+          const record = await buildAttestation(
+            { cid, did: identity.did, aiAssisted: false, derivedFrom: parentCid },
+            b => signWithIdentity(identity, b),
+          );
+          await this.client.postAttestation(record);
+          input.value = '';
+          await load();
+        } catch (e) {
+          err.textContent = e instanceof Error ? e.message : String(e);
+        } finally {
+          btn.disabled = false;
+        }
+      })();
+    });
+    section.appendChild(form);
+    return section;
   }
 
   // ----- publish -----

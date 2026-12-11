@@ -116,6 +116,7 @@ export async function buildAttestation(
     aiAssisted: boolean;
     title?: string;
     tags?: string[];
+    derivedFrom?: string;
   },
   sign: (bytes: Uint8Array) => Promise<Uint8Array>,
 ): Promise<Record<string, unknown>> {
@@ -128,7 +129,7 @@ export async function buildAttestation(
     input.cid,
     'author',
     input.aiAssisted ? 'ai-assisted' : 'no-ai',
-    '',
+    input.derivedFrom ?? '',
     '',
     String(createdAt),
   ];
@@ -144,6 +145,7 @@ export async function buildAttestation(
     aiAssisted: input.aiAssisted,
     ...(title ? { title } : {}),
     ...(tags ? { tags } : {}),
+    ...(input.derivedFrom ? { derivedFrom: input.derivedFrom } : {}),
     createdAt,
     signature: base32Encode(signature),
   };

@@ -14,6 +14,16 @@ A research-grade monorepo for a cleaner, user-first Internet architecture.
 - No single company should be required to operate the network.
 - Open protocols and replaceable implementations.
 
+## Join GEN2 (one command)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/adnqcr7-code/gen2-internet/main/install.sh | sh
+```
+
+That installs GEN2 to `~/.gen2`, adds a `gen2` command, starts your
+node and opens it in your browser at http://localhost:4545. Needs
+git + Node.js 22+. No account, no tracking. Run `gen2` again any time.
+
 ## Status
 
 Early prototype architecture. Working today: content addressing, storage,

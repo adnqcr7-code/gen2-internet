@@ -177,3 +177,15 @@ button.g2-badge:hover { color: var(--text); }
   background: #000; border-radius: var(--radius);
   border: 1px solid var(--border);
 }
+.g2-comments { margin-top: 26px; }
+.g2-comment {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px 16px; margin-bottom: 8px;
+}
+.g2-comment p { margin: 6px 0 0; }
+.g2-comment-form { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
+.g2-comment-form input {
+  flex: 1; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 10px 14px; font: inherit;
+}

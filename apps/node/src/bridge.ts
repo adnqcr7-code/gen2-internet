@@ -540,13 +540,42 @@ export class Bridge {
       return;
     }
 
+    if (req.method === 'GET' && reqUrl.pathname.startsWith('/api/replies/')) {
+      const parent = reqUrl.pathname.slice('/api/replies/'.length);
+      if (!isContentId(parent)) {
+        this.sendJson(res, 400, { error: 'invalid_cid' });
+        return;
+      }
+      const replies = [];
+      for (const a of this.attestations.list()
+        .filter(x => x.derivedFrom === parent)
+        .sort((x, y) => x.createdAt - y.createdAt)
+        .slice(0, 200)) {
+        let text: string | null = null;
+        const bytes = await this.fetchCid(a.cid).catch(() => null);
+        if (bytes && bytes.byteLength <= 8192) {
+          text = new TextDecoder().decode(bytes);
+        }
+        replies.push({ cid: a.cid, did: a.did, createdAt: a.createdAt, text });
+      }
+      this.sendJson(res, 200, { parent, replies });
+      return;
+    }
+
     if (req.method === 'GET' && reqUrl.pathname === '/api/feed') {
       const limit = Math.min(
         Math.max(Number(reqUrl.searchParams.get('limit') ?? 30) || 30, 1),
         100,
       );
-      const posts = this.attestations
-        .list()
+      const all = this.attestations.list();
+      const replyCounts = new Map<string, number>();
+      for (const a of all) {
+        if (a.derivedFrom) {
+          replyCounts.set(a.derivedFrom, (replyCounts.get(a.derivedFrom) ?? 0) + 1);
+        }
+      }
+      const posts = all
+        .filter(a => !a.derivedFrom)
         .sort((x, y) => y.createdAt - x.createdAt)
         .slice(0, limit)
         .map(a => ({
@@ -556,6 +585,7 @@ export class Bridge {
           tags: a.tags,
           aiAssisted: a.aiAssisted,
           createdAt: a.createdAt,
+          replies: replyCounts.get(a.cid) ?? 0,
           holders: new Set([
             ...this.routes.peersFor(a.cid),
             ...(this.store.has(a.cid) && this.peers.self

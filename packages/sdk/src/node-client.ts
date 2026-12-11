@@ -349,6 +349,30 @@ export class NodeClient {
     };
   }
 
+  /** Reply to a post/video (L-29): signed, threaded by derivedFrom. */
+  async reply(
+    parentCid: string,
+    text: string,
+    input: { did: string },
+    secretKey: SecretKeyBytes,
+  ): Promise<{ cid: string }> {
+    const { cid } = await this.push(new TextEncoder().encode(text));
+    const attestation = createAttestation(
+      { cid, did: input.did, derivedFrom: parentCid },
+      secretKey,
+    );
+    await this.publishAttestation(attestation);
+    return { cid };
+  }
+
+  async replies(
+    parentCid: string,
+  ): Promise<{ parent: string; replies: { cid: string; did: string; createdAt: number; text: string | null }[] }> {
+    if (!isContentId(parentCid)) throw new TypeError('invalid cid');
+    const res = await this.request(`/api/replies/${parentCid}`);
+    return (await this.json(res)) as never;
+  }
+
   /** Search signed titles/tags across this node and its peers (L-19). */
   async search(
     query: string,

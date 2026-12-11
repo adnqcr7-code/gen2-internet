@@ -332,6 +332,24 @@ signed name); videos are signed posts tagged `video`. Watching is
 free with no ads/tracking (L-23) and nothing autoplays next (L-24).
 Roadmap Stage 4.
 
+### L-29. Comments: signed replies, chronological, no ranking
+
+**Decision:** a comment is signed content whose attestation carries
+`derivedFrom = parent cid` (inside the signature). Replies gossip
+like any attestation, thread under posts/videos via
+`GET /api/replies/:cid`, stay out of the main feed (feed shows a
+comment count), and display oldest-first. No like counts, no
+ranking, no algorithm (L-24). Moderation is local choice: your node,
+your follows.
+
+### L-30. One-command join
+
+**Decision:** `curl …/install.sh | sh` installs GEN2 to `~/.gen2`,
+adds a `gen2` command, starts the node and opens the browser. The
+public seed address bakes into the installer (`GEN2_SEED`) when the
+seed launches; until then nodes find each other by LAN discovery or
+manual peer address. Joining must never need an account.
+
 ---
 
 ## Resolved Open Questions
