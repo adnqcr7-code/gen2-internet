@@ -21,7 +21,11 @@ const seedUrls = (process.env.GEN2_PEERS ?? '')
   .map((s: string) => s.trim())
   .filter(Boolean);
 
-const node = new Gen2Node({ backend: new FileStore(storeDir) });
+const node = new Gen2Node({
+  backend: new FileStore(storeDir),
+  selfAddress: process.env.GEN2_SELF_URL || undefined,
+  peers: seedUrls,
+});
 const actualPort = await node.listen(port);
 
 console.log(`GEN2 node listening on http://127.0.0.1:${actualPort}`);
@@ -29,7 +33,13 @@ console.log(`Browser UI   : http://127.0.0.1:${actualPort}/`);
 console.log(`Store dir    : ${storeDir}`);
 console.log(`Bundle       : @gen2/node (protocol + storage + security + identity)`);
 
+const gossipMs = Number(process.env.GEN2_GOSSIP_MS ?? 30_000);
 if (seedUrls.length > 0) {
+  const round = await node.bridge.gossipRound();
+  console.log(
+    `Gossip: contacted ${round.contacted} peer(s), learned ${round.learned} new, ` +
+      `now knows ${node.bridge.peers.size} peer(s)`,
+  );
   console.log(`Seeding from peers: ${seedUrls.join(', ')}`);
   for (const peer of seedUrls) {
     try {
@@ -51,6 +61,9 @@ if (seedUrls.length > 0) {
     }
   }
 }
+
+node.bridge.startGossip(gossipMs);
+if (gossipMs > 0) console.log(`Gossip every ${gossipMs}ms (GEN2_GOSSIP_MS=0 disables)`);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {

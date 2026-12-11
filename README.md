@@ -14,8 +14,10 @@ A research-grade monorepo for a cleaner, user-first Internet architecture.
 
 ## Status
 
-Early prototype architecture. This repository is intentionally incomplete: it
-defines boundaries and safe interfaces first, then fills in implementations.
+Early prototype architecture. Working today: content addressing, storage,
+identity, an HTTP node + browser UI, manual peer addressing, and gossip peer
+discovery (nodes exchange peer lists — no central directory). Still
+intentionally incomplete: most other subsystems are placeholders.
 
 ## Start
 

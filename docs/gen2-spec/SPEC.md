@@ -148,6 +148,25 @@ Interface homes: `@gen2/discovery` (`PeerAddress`, `PeerRegistry`,
 `PeerResolver`, `RoutingTable`) and `@gen2/sdk` (`NodeClient`) — see
 `packages/discovery`, `packages/sdk`.
 
+### L-14. Discovery v2: gossip peer exchange (additive, still no directory)
+
+**Decision (recorded from Open Question OQ-6, gossip candidate):** nodes
+exchange known peer addresses directly. `POST /api/peers/announce` carries
+`{ address, peers }`; the receiver learns the announcer and who they know,
+and replies with who it knows. `GET /api/peers` lists known peers,
+`POST /api/peers` is the manual L-13 add, and `GET /api/find/:cid` reports
+which known peers hold a cid. A node needs only **one** reachable seed peer;
+knowledge then spreads hop by hop (C knows B, B knows A, one gossip round
+and C knows A). There is still no central directory, no required bootstrap
+server, and no governing organization.
+
+Safety rails: peer lists are capped per message and per node, invalid
+addresses are ignored rather than stored, a node never stores itself, and
+announces are rate-limited. Manual addressing (L-13) keeps working forever;
+a DHT may still be added later behind the same `PeerBook` surface.
+A public node must advertise its reachable origin (`GEN2_SELF_URL`);
+the loopback default is for local use only.
+
 ---
 
 ## Resolved Open Questions
@@ -176,11 +195,11 @@ Interface homes: `@gen2/discovery` (`PeerAddress`, `PeerRegistry`,
 
 ### OQ-6. Global peer discovery (DHT / gossip / rendezvous)
 
-Once the network outgrows manual addressing, how do nodes find peers without
-a directory? Candidates: Kademlia-style DHT (`packages/discovery/src/dht.ts`
-is scaffolded), gossip peers, or opt-in rendezvous relays. Constraint: must be
-additive behind manual addressing (L-13) and must not require a governing
-organization.
+Partially resolved: gossip peer exchange is locked as **L-14**. Still open:
+whether a Kademlia-style DHT (`packages/discovery/src/dht.ts`) or opt-in
+rendezvous relays are needed at larger scale, and how peer-list poisoning
+(Sybil addresses) is damped beyond caps + rate limits. Constraint stands:
+additive behind manual addressing (L-13), no governing organization.
 
 ### OQ-7. Browser-native transport
 
@@ -220,6 +239,12 @@ L-8/L-11 imply public versioned protocol changes; the concrete mechanism
 ---
 
 ## Changelog
+
+- **2026-12-10:** gossip peer discovery (L-14): `PeerBook` + peer exchange
+  in `@gen2/discovery`, `/api/peers`, `/api/peers/announce`, `/api/find/:cid`
+  on the bridge, SDK `peers()/announce()/addPeer()/find()`, periodic gossip
+  in the node entry point (`GEN2_GOSSIP_MS`, `GEN2_SELF_URL`), and a
+  three-node chain test proving C learns A through B alone.
 
 - **2026-09 (this milestone):** authored `IDEA.md`/`SPEC.md`; resolved OQ-1
   (discovery) and OQ-2 (transport) and locked them as L-13/OQ-2 resolution;

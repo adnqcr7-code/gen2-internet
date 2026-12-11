@@ -2,6 +2,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { computeContentId, isContentId } from '@gen2/protocol';
 import { ContentStore, NotFoundError, type KeyValueStore } from '@gen2/storage';
 import { RateLimiter } from '@gen2/security';
+import {
+  PeerBook,
+  RoutingTable,
+  exchangePeers,
+  parsePeerAddress,
+  type GossipRoundResult,
+} from '@gen2/discovery';
 import { serveUi } from './ui.ts';
 
 export interface BridgeConfig {
@@ -13,6 +20,12 @@ export interface BridgeConfig {
   publishWindowMs?: number;
   /** Storage backend override (default in-memory). */
   backend?: KeyValueStore;
+  /** This node's own public origin, advertised to peers (GEN2_SELF_URL). */
+  selfAddress?: string;
+  /** Seed peer origins learned at boot (manual addressing, SPEC L-13). */
+  peers?: string[];
+  /** Cap on known peers (default 256). */
+  maxPeers?: number;
 }
 
 const UTF8 = new TextDecoder();
@@ -29,6 +42,10 @@ export interface PublishResult {
  *
  *   POST /api/publish            -> store bytes, return { cid, url }
  *   GET  /c/:cid                 -> fetch content-addressed bytes
+ *   GET  /api/peers              -> peers this node knows (gossip, L-14)
+ *   POST /api/peers/announce     -> exchange peer lists with another node
+ *   POST /api/peers              -> manually add one peer
+ *   GET  /api/find/:cid          -> which known peers hold a cid
  *   GET  /health                 -> liveness
  *   GET  /                       -> GEN2 Browser web UI (see ./ui.ts)
  *   GET  /ui/*                   -> compiled UI modules + styles
@@ -39,8 +56,14 @@ export interface PublishResult {
  */
 export class Bridge {
   readonly store: ContentStore;
+  /** Peers learned via seeds, manual adds, announces and gossip (L-14). */
+  readonly peers: PeerBook;
+  /** Observational cid -> holders index, fed by publish/mirror/find. */
+  readonly routes = new RoutingTable();
   private readonly limiter: RateLimiter;
+  private readonly announceLimiter: RateLimiter;
   private readonly maxPayloadBytes: number;
+  private gossipTimer?: ReturnType<typeof setInterval>;
 
   constructor(config: BridgeConfig = {}) {
     this.store = new ContentStore({ backend: config.backend });
@@ -49,6 +72,40 @@ export class Bridge {
       limit: config.publishLimit ?? 60,
       windowMs: config.publishWindowMs ?? 60_000,
     });
+    this.announceLimiter = new RateLimiter({ limit: 120, windowMs: 60_000 });
+    this.peers = new PeerBook({
+      self: config.selfAddress,
+      maxPeers: config.maxPeers,
+    });
+    for (const peer of config.peers ?? []) this.peers.add(peer, 'seed');
+  }
+
+  /** Set/override the origin this node advertises to peers. */
+  setSelfAddress(address: string): void {
+    this.peers.setSelf(address);
+  }
+
+  /**
+   * One gossip round: announce to every known peer and merge who they
+   * know. This is how a node that only knew one peer learns the rest.
+   */
+  gossipRound(): Promise<GossipRoundResult> {
+    return exchangePeers(this.peers);
+  }
+
+  /** Gossip on an interval until stopGossip() / server close. */
+  startGossip(intervalMs: number): void {
+    this.stopGossip();
+    if (intervalMs <= 0) return;
+    this.gossipTimer = setInterval(() => {
+      this.gossipRound().catch(() => undefined);
+    }, intervalMs);
+    this.gossipTimer.unref?.();
+  }
+
+  stopGossip(): void {
+    if (this.gossipTimer) clearInterval(this.gossipTimer);
+    this.gossipTimer = undefined;
   }
 
   /**
@@ -84,6 +141,29 @@ export class Bridge {
       return;
     }
 
+    if (req.method === 'GET' && reqUrl.pathname === '/api/peers') {
+      this.sendJson(res, 200, {
+        self: this.peers.self ?? null,
+        peers: this.peers.list(),
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/peers/announce') {
+      await this.announce(req, res);
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/peers') {
+      await this.addPeer(req, res);
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname.startsWith('/api/find/')) {
+      await this.find(reqUrl.pathname.slice('/api/find/'.length), res);
+      return;
+    }
+
     if (req.method === 'GET' && serveUi(reqUrl.pathname, res)) {
       return;
     }
@@ -98,6 +178,17 @@ export class Bridge {
         this.sendJsonErr(res, err);
       });
     });
+    server.once('listening', () => {
+      // Local default so gossip works out of the box; a public node must
+      // set selfAddress / GEN2_SELF_URL to its reachable origin instead.
+      if (!this.peers.self) {
+        const addr = server.address();
+        if (typeof addr === 'object' && addr !== null) {
+          this.setSelfAddress(`http://127.0.0.1:${addr.port}`);
+        }
+      }
+    });
+    server.once('close', () => this.stopGossip());
     server.listen(port);
     return server;
   }
@@ -118,6 +209,7 @@ export class Bridge {
 
     try {
       const cid = this.store.put(bytes);
+      if (this.peers.self) this.routes.associate(cid, this.peers.self);
       const size = bytes.byteLength;
       const payload: PublishResult = { cid, url: `/c/${cid}`, size };
       this.sendJson(res, 201, payload, {
@@ -182,9 +274,104 @@ export class Bridge {
       }
       const remoteBytes = new Uint8Array(await remoteRes.arrayBuffer());
       this.store.put(remoteBytes);
+      try {
+        const peer = parsePeerAddress(origin);
+        this.peers.add(peer, 'manual');
+        this.routes.associate(cid, peer);
+      } catch { /* origin already validated above */ }
       this.sendJson(res, 201, { cid, mirrored: true, size: remoteBytes.byteLength });
     } catch (err) {
       this.sendJsonErr(res, err);
+    }
+  }
+
+
+  /**
+   * Peer exchange (gossip, L-14): learn the announcer and who they know,
+   * reply with who we know. Invalid entries are ignored, lists are capped,
+   * and announces are rate-limited, so this cannot be used to flood a node.
+   */
+  private async announce(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const verdict = this.announceLimiter.check(callerKey(req));
+    if (!verdict.allowed) {
+      this.sendJson(res, 429, { error: 'rate_limited', retryAfterMs: verdict.retryAfterMs });
+      return;
+    }
+    const body = await this.readJson(req, res);
+    if (body === null) return;
+    let learned = this.peers.add(body.address, 'announce') ? 1 : 0;
+    learned += this.peers.merge(body.peers, 'gossip');
+    this.sendJson(res, 200, {
+      ok: true,
+      learned,
+      self: this.peers.self ?? null,
+      peers: this.peers.list(),
+    });
+  }
+
+  /** Manually add one peer (the L-13 path, kept forever). */
+  private async addPeer(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await this.readJson(req, res);
+    if (body === null) return;
+    try {
+      const address = parsePeerAddress(body.address as string);
+      const learned = this.peers.add(address, 'manual');
+      this.sendJson(res, learned ? 201 : 200, {
+        ok: true,
+        learned,
+        peers: this.peers.list(),
+      });
+    } catch {
+      this.sendJson(res, 400, { error: 'invalid_peer_address' });
+    }
+  }
+
+  /**
+   * Which known peers hold a cid? Checks this node, then asks each known
+   * peer for its cid list. Holders are recorded in the routing table.
+   */
+  private async find(cid: string, res: ServerResponse): Promise<void> {
+    if (!isContentId(cid)) {
+      this.sendJson(res, 400, { error: 'invalid_cid' });
+      return;
+    }
+    const holders: string[] = [];
+    if (this.store.has(cid) && this.peers.self) holders.push(this.peers.self);
+    await Promise.all(
+      this.peers.addresses().map(async peer => {
+        try {
+          const remote = await fetch(`${peer}/api/cids`, {
+            signal: AbortSignal.timeout(3_000),
+          });
+          if (!remote.ok) return;
+          const body = (await remote.json()) as { cids?: unknown };
+          if (Array.isArray(body.cids) && body.cids.includes(cid)) {
+            holders.push(peer);
+            this.routes.associate(cid, peer);
+          }
+        } catch { /* unreachable peer: not a holder we can use */ }
+      }),
+    );
+    this.sendJson(res, 200, { cid, holders });
+  }
+
+  /** Read a small JSON body; sends the error response itself on failure. */
+  private async readJson(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<Record<string, unknown> | null> {
+    const bytes = await readBody(req, 64 * 1024);
+    if (bytes === null) {
+      this.sendJson(res, 413, { error: 'payload_too_large' });
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      if (parsed === null || typeof parsed !== 'object') throw new Error('not an object');
+      return parsed as Record<string, unknown>;
+    } catch {
+      this.sendJson(res, 400, { error: 'invalid_json' });
+      return null;
     }
   }
 

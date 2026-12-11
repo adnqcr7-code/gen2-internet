@@ -3,6 +3,9 @@ export type {
   PublishResult,
   MirrorResult,
   CidsResult,
+  KnownPeer,
+  PeersResult,
+  FindResult,
 } from './node-client.ts';
 export {
   parsePeerAddress,
@@ -10,6 +13,8 @@ export {
   PeerRegistry,
   PeerResolver,
   RoutingTable,
+  PeerBook,
+  exchangePeers,
   type PeerAddress,
   type PeerRecord,
   type RouteHint,

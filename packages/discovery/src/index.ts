@@ -6,4 +6,12 @@ export {
 export { PeerRegistry } from './peer-table.ts';
 export { PeerResolver } from './resolver.ts';
 export { RoutingTable } from './routing-table.ts';
-export type { PeerRecord, RouteHint } from './types.ts';
+export type { PeerRecord, RouteHint } from './types.ts';export {
+  PeerBook,
+  exchangePeers,
+  MAX_PEERS_PER_MESSAGE,
+  type KnownPeer,
+  type PeerSource,
+  type PeerBookOptions,
+  type GossipRoundResult,
+} from './gossip.ts';

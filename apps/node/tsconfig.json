@@ -5,10 +5,23 @@
     "outDir": "dist"
   },
   "references": [
-    { "path": "../../packages/protocol" },
-    { "path": "../../packages/storage" },
-    { "path": "../../packages/security" },
-    { "path": "../../packages/identity" }
+    {
+      "path": "../../packages/protocol"
+    },
+    {
+      "path": "../../packages/storage"
+    },
+    {
+      "path": "../../packages/security"
+    },
+    {
+      "path": "../../packages/identity"
+    },
+    {
+      "path": "../../packages/discovery"
+    }
   ],
-  "include": ["src"]
+  "include": [
+    "src"
+  ]
 }

@@ -21,6 +21,24 @@ export interface CidsResult {
   size: number;
 }
 
+export interface KnownPeer {
+  address: string;
+  source: string;
+  firstSeen: number;
+  lastSeen: number;
+  failures: number;
+}
+
+export interface PeersResult {
+  self: string | null;
+  peers: KnownPeer[];
+}
+
+export interface FindResult {
+  cid: string;
+  holders: string[];
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /**
@@ -104,6 +122,45 @@ export class NodeClient {
   async listCids(): Promise<CidsResult> {
     const res = await this.request('/api/cids');
     return (await this.json(res)) as CidsResult;
+  }
+
+  /** Peers this node knows about (gossip discovery, SPEC L-14). */
+  async peers(): Promise<PeersResult> {
+    const res = await this.request('/api/peers');
+    return (await this.json(res)) as PeersResult;
+  }
+
+  /**
+   * Announce ourselves + who we know to this peer; returns who it knows.
+   * This is one gossip exchange — the caller merges the result.
+   */
+  async announce(self?: string, known: string[] = []): Promise<PeersResult & { learned: number }> {
+    const res = await this.request('/api/peers/announce', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: self, peers: known }),
+    });
+    return (await this.json(res)) as PeersResult & { learned: number };
+  }
+
+  /** Manually add a peer to this node (manual addressing, SPEC L-13). */
+  async addPeer(address: string): Promise<PeersResult & { learned: boolean }> {
+    const peer = parsePeerAddress(address);
+    const res = await this.request('/api/peers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: peer }),
+    });
+    return (await this.json(res)) as PeersResult & { learned: boolean };
+  }
+
+  /** Ask this node which of its known peers hold a cid. */
+  async find(cid: string): Promise<FindResult> {
+    if (!isContentId(cid)) {
+      throw new TypeError(`invalid content id: ${JSON.stringify(cid)}`);
+    }
+    const res = await this.request(`/api/find/${cid}`);
+    return (await this.json(res)) as FindResult;
   }
 
   /** Simple liveness probe. */
