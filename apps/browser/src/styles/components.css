@@ -143,3 +143,37 @@ button.g2-badge:hover { color: var(--text); }
   .g2-searchbar { min-width: 0; }
   .g2-topbar .g2-btn { padding: 8px 12px; }
 }
+.g2-sites { margin: 22px 0 4px; }
+.g2-sites h2 { font-size: 18px; }
+.g2-site {
+  display: flex; justify-content: space-between; gap: 12px;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 13px 16px; margin-bottom: 8px;
+  color: var(--text);
+}
+.g2-site:hover { border-color: var(--accent); text-decoration: none; }
+.g2-site span { color: var(--muted); }
+.g2-tabs { display: inline-flex; gap: 6px; }
+.g2-tabs button {
+  background: var(--panel); color: var(--muted);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 6px 14px; cursor: pointer; font: inherit;
+}
+.g2-tabs button.active { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+.g2-follow {
+  margin-left: auto; background: none; color: var(--accent);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 2px 12px; cursor: pointer; font: inherit; font-size: 12px;
+}
+.g2-follow.on { color: var(--muted); }
+.g2-caught-up { text-align: center; color: var(--muted); padding: 22px 0 8px; }
+.g2-site-frame {
+  width: 100%; height: calc(100vh - 220px); min-height: 420px;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: #fff;
+}
+.g2-video {
+  width: 100%; max-height: calc(100vh - 240px);
+  background: #000; border-radius: var(--radius);
+  border: 1px solid var(--border);
+}

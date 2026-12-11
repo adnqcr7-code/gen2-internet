@@ -4,7 +4,8 @@ A research-grade monorepo for a cleaner, user-first Internet architecture.
 
 ## Principles
 
-- Free basic participation.
+- Free forever: no ads, no tracking, no data selling. Users and site
+  owners are free; nobody pays with attention or personal data.
 - User-controlled identity and data.
 - Human-first: no AI features, no AI ranking, no generated feed. AI is not
   part of the product; at most, an author may disclose it in signed metadata.
@@ -23,8 +24,8 @@ going offline), and signed names (`<did>/blog` mutable pointers only the
 key owner can move — no registrar), and signed publishing (author
 attestations verified against the author's key), and
 persistence (peers, names and claims survive restarts, re-verified on load),
-search over signed titles/tags with transparent ranking, and offline
-LAN discovery (nearby nodes find each other with no internet at all). Still
+search over signed titles/tags with transparent ranking, and offline LAN discovery (nearby nodes find each other with no internet
+at all), and websites (signed manifest served at `/s/<did>/<name>/`). Still
 intentionally incomplete: most other subsystems are placeholders.
 
 ## Start

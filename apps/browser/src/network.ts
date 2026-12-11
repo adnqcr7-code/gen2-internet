@@ -141,6 +141,15 @@ export class BridgeClient {
     return this.readJson(res, 200);
   }
 
+  async postName(record: unknown): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/names`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+    if (!res.ok) throw new BridgeError(res.status, await this.readErrorCode(res));
+  }
+
   async postAttestation(record: unknown): Promise<void> {
     const res = await fetch(`${this.baseUrl}/api/attestations`, {
       method: 'POST',

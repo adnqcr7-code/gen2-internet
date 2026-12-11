@@ -148,3 +148,17 @@ export async function buildAttestation(
     signature: base32Encode(signature),
   };
 }
+
+/** Build a signed name record (SPEC L-16) in the browser. */
+export async function buildNameRecord(
+  input: { name: string; did: string; cid: string; seq: number },
+  sign: (bytes: Uint8Array) => Promise<Uint8Array>,
+): Promise<Record<string, unknown>> {
+  const { base32Encode } = await import('./content.ts');
+  const updatedAt = Date.now();
+  const canonical = encodeText(
+    ['gen2-name-v1', input.did, input.name, input.cid, String(input.seq), String(updatedAt)].join('\n'),
+  );
+  const signature = await sign(canonical);
+  return { ...input, updatedAt, signature: base32Encode(signature) };
+}

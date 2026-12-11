@@ -30,6 +30,7 @@ import {
 } from './content.ts';
 import {
   buildAttestation,
+  buildNameRecord,
   envelopePayload,
   parseEnvelope,
   verifyStoredBytes,
@@ -44,6 +45,19 @@ import {
 } from './identity.ts';
 import { filterCids, rankCids } from './search.ts';
 import { createTip, exportLedger } from './payments.ts';
+
+
+/** Follows are private and local (L-24/L-25): never sent to any node. */
+function loadFollows(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem('gen2.follows') ?? '[]'));
+  } catch {
+    return new Set();
+  }
+}
+function saveFollows(follows: Set<string>): void {
+  localStorage.setItem('gen2.follows', JSON.stringify([...follows]));
+}
 
 export class App {
   private readonly root: HTMLElement;
@@ -109,7 +123,7 @@ export class App {
     header.innerHTML = `
       <form class="g2-searchbar" data-slot="search">
         <span class="g2-search-icon">⌕</span>
-        <input type="search" placeholder="Search titles, tags, names — or paste a g2… address" aria-label="Search GEN2" />
+        <input type="search" placeholder="Search, or type an address: did:gen2:…/mysite" aria-label="Search GEN2" />
       </form>
       <a class="g2-btn primary" href="#/publish">Publish</a>`;
     const form = header.querySelector('[data-slot="search"]') as HTMLFormElement;
@@ -118,7 +132,13 @@ export class App {
       const q = (form.querySelector('input') as HTMLInputElement).value.trim();
       if (!q) return;
       const cid = parseCidInput(q);
-      navigate(cid ? { name: 'view', cid } : { name: 'explore', query: q });
+      const siteMatch = q.match(/^(did:gen2:[a-z2-7]+)\/([a-z0-9][a-z0-9-_]*)$/);
+      if (cid) navigate({ name: 'view', cid });
+      else if (siteMatch) {
+        navigate({ name: 'site', did: siteMatch[1], siteName: siteMatch[2] });
+      } else if (/^did:gen2:[a-z2-7]+$/.test(q)) {
+        navigate({ name: 'person', did: q });
+      } else navigate({ name: 'explore', query: q });
     });
     return header;
   }
@@ -177,6 +197,15 @@ export class App {
       case 'identity':
         this.renderIdentity(this.main, alive);
         break;
+      case 'site':
+        this.renderSite(this.main, route.did ?? '', route.siteName ?? '');
+        break;
+      case 'person':
+        this.renderPerson(this.main, route.did ?? '', alive);
+        break;
+      case 'watch':
+        this.renderWatch(this.main, route.cid ?? '');
+        break;
     }
   }
 
@@ -223,8 +252,11 @@ export class App {
 
     const feedHead = document.createElement('div');
     feedHead.className = 'g2-section-head';
-    feedHead.innerHTML = `<h2>Latest on the network</h2>
-      <a href="#/explore">Explore all</a>`;
+    feedHead.innerHTML = `<h2>Your feed</h2>
+      <span class="g2-tabs">
+        <button type="button" data-tab="following">Following</button>
+        <button type="button" data-tab="latest">Latest</button>
+      </span>`;
     host.appendChild(feedHead);
     const feed = document.createElement('div');
     feed.className = 'g2-feed';
@@ -245,14 +277,55 @@ export class App {
         stats.querySelectorAll('strong').forEach((el, i) => {
           el.textContent = String(values[i] ?? 0);
         });
-        if (data.posts.length === 0) {
-          feed.innerHTML = `<div class="g2-empty">
-            <p>Nothing signed on this node yet.</p>
-            <a class="g2-btn primary" href="#/publish">Publish the first post</a></div>`;
-          return;
+        if (data.names.length > 0) {
+          const sites = document.createElement('div');
+          sites.className = 'g2-sites';
+          sites.innerHTML =
+            '<h2>Sites</h2>' +
+            data.names
+              .map(
+                n =>
+                  `<a class="g2-site" href="#/site/${encodeURIComponent(n.did)}/${escapeHtml(n.name)}"><strong>${escapeHtml(n.name)}</strong><span class="mono">${escapeHtml(shortId(n.did))}</span></a>`,
+              )
+              .join('');
+          feed.before(sites);
         }
-        feed.innerHTML = '';
-        for (const post of data.posts) feed.appendChild(this.postCard(post));
+        const render = (tab: string) => {
+          feedHead.querySelectorAll('[data-tab]').forEach(btn => {
+            btn.classList.toggle(
+              'active',
+              (btn as HTMLElement).dataset.tab === tab,
+            );
+          });
+          const follows = loadFollows();
+          const posts =
+            tab === 'following'
+              ? data.posts.filter(post => follows.has(post.did))
+              : data.posts;
+          if (posts.length === 0) {
+            feed.innerHTML =
+              tab === 'following'
+                ? `<div class="g2-empty"><p>You follow nobody yet — or they
+                   haven't posted. Find people in Latest and tap Follow.
+                   Your follows stay on this device, private.</p></div>`
+                : `<div class="g2-empty"><p>Nothing signed on this node yet.</p>
+                   <a class="g2-btn primary" href="#/publish">Publish the first post</a></div>`;
+            return;
+          }
+          feed.innerHTML = '';
+          for (const post of posts) feed.appendChild(this.postCard(post));
+          const end = document.createElement('p');
+          end.className = 'g2-caught-up';
+          end.textContent =
+            "You're caught up. That's everything — go make something, or go outside.";
+          feed.appendChild(end);
+        };
+        feedHead.querySelectorAll('[data-tab]').forEach(btn => {
+          btn.addEventListener('click', () =>
+            render((btn as HTMLElement).dataset.tab ?? 'latest'),
+          );
+        });
+        render(loadFollows().size > 0 ? 'following' : 'latest');
       } catch {
         if (!alive()) return;
         feed.innerHTML = `<div class="g2-alert error">Your node is not reachable.
@@ -285,16 +358,112 @@ export class App {
       )
       .join('');
     card.innerHTML = `
-      <a class="g2-post-title" href="${routeHref({ name: 'view', cid: post.cid })}">
+      <a class="g2-post-title" href="${(post.tags ?? []).includes('video') ? `#/watch/${post.cid}` : routeHref({ name: 'view', cid: post.cid })}">
         ${escapeHtml(post.title ?? 'Untitled post')}</a>
       <div class="g2-post-meta">
-        <span class="mono">${escapeHtml(shortId(post.did))}</span>
+        <a class="mono" href="#/person/${encodeURIComponent(post.did)}">${escapeHtml(shortId(post.did))}</a>
         <span>${when}</span>
         ${typeof post.holders === 'number' ? `<span>${post.holders} cop${post.holders === 1 ? 'y' : 'ies'}</span>` : ''}
         ${post.name ? `<span class="mono">${escapeHtml(post.name.split('/').pop() ?? '')}</span>` : ''}
       </div>
       ${tags ? `<div class="g2-tags">${tags}</div>` : ''}`;
+    const follows = loadFollows();
+    const followBtn = document.createElement('button');
+    followBtn.type = 'button';
+    followBtn.className = 'g2-follow';
+    const paint = () => {
+      followBtn.textContent = loadFollows().has(post.did)
+        ? 'Following'
+        : 'Follow';
+      followBtn.classList.toggle('on', loadFollows().has(post.did));
+    };
+    paint();
+    followBtn.addEventListener('click', () => {
+      const current = loadFollows();
+      if (current.has(post.did)) current.delete(post.did);
+      else current.add(post.did);
+      saveFollows(current);
+      paint();
+    });
+    card.querySelector('.g2-post-meta')?.appendChild(followBtn);
     return card;
+  }
+
+
+  /** A GEN2 website inside the browser, like a real web page (L-22). */
+  private renderSite(host: HTMLElement, did: string, name: string): void {
+    const head = document.createElement('div');
+    head.className = 'g2-section-head';
+    head.innerHTML = `<h2>${escapeHtml(name)}</h2>
+      <span class="g2-muted g2-small mono">${escapeHtml(shortId(did))}/${escapeHtml(name)}
+      · signed by its owner · served by the network</span>`;
+    host.appendChild(head);
+    const frame = document.createElement('iframe');
+    frame.className = 'g2-site-frame';
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.src = `/s/${encodeURIComponent(did)}/${encodeURIComponent(name)}/`;
+    host.appendChild(frame);
+  }
+
+  /** A person's page: their sites + posts, follow button. */
+  private renderPerson(host: HTMLElement, did: string, alive: () => boolean): void {
+    const head = document.createElement('div');
+    head.className = 'g2-section-head';
+    head.innerHTML = `<h2 class="mono">${escapeHtml(shortId(did))}</h2>`;
+    const followBtn = document.createElement('button');
+    followBtn.type = 'button';
+    followBtn.className = 'g2-follow';
+    const paint = () => {
+      followBtn.textContent = loadFollows().has(did) ? 'Following' : 'Follow';
+    };
+    paint();
+    followBtn.addEventListener('click', () => {
+      const follows = loadFollows();
+      if (follows.has(did)) follows.delete(did);
+      else follows.add(did);
+      saveFollows(follows);
+      paint();
+    });
+    head.appendChild(followBtn);
+    host.appendChild(head);
+    const body = document.createElement('div');
+    body.innerHTML = '<p class="g2-muted">Loading…</p>';
+    host.appendChild(body);
+    void (async () => {
+      try {
+        const data = await this.client.feed(50);
+        if (!alive()) return;
+        body.innerHTML = '';
+        const sites = data.names.filter(n => n.did === did);
+        for (const site of sites) {
+          const a = document.createElement('a');
+          a.className = 'g2-site';
+          a.href = `#/site/${encodeURIComponent(did)}/${site.name}`;
+          a.innerHTML = `<strong>${escapeHtml(site.name)}</strong><span>website</span>`;
+          body.appendChild(a);
+        }
+        const posts = data.posts.filter(p => p.did === did);
+        for (const post of posts) body.appendChild(this.postCard(post));
+        if (sites.length === 0 && posts.length === 0) {
+          body.innerHTML = '<div class="g2-empty"><p>Nothing from this person on your node yet.</p></div>';
+        }
+      } catch {
+        if (alive()) body.innerHTML = '<div class="g2-alert error">Node not reachable.</div>';
+      }
+    })();
+  }
+
+
+  /** Watch a GEN2 video: free, no ads, no tracking, no autoplay-next. */
+  private renderWatch(host: HTMLElement, cid: string): void {
+    const wrap = document.createElement('section');
+    wrap.innerHTML = `
+      <video class="g2-video" controls playsinline preload="metadata"
+        src="/stream/${encodeURIComponent(cid)}"></video>
+      <p class="g2-muted g2-small">Served chunk by chunk from the network,
+      every chunk hash-verified. No ads. No tracking. When it ends, it ends —
+      nothing autoplays next.</p>`;
+    host.appendChild(wrap);
   }
 
   // ----- publish -----
@@ -322,6 +491,139 @@ export class App {
       </div>
       <div data-slot="result"></div>`;
     host.appendChild(card);
+
+
+    const siteCard = document.createElement('section');
+    siteCard.className = 'g2-card';
+    siteCard.style.marginTop = '14px';
+    siteCard.innerHTML = `
+      <h2>Publish a website</h2>
+      <p class="g2-muted g2-small">Pick a folder with an index.html. Every file is
+      stored by hash, the manifest is signed under your name, and any node can serve it.</p>
+      <div class="g2-field"><label for="g2-site-name">Site name</label>
+        <input id="g2-site-name" type="text" placeholder="mysite" /></div>
+      <div class="g2-field"><label for="g2-site-files">Site folder</label>
+        <input id="g2-site-files" type="file" webkitdirectory multiple /></div>
+      <div class="g2-actions">
+        <button type="button" class="g2-btn primary" data-act="site">Publish site</button>
+      </div>
+      <div data-slot="site-result"></div>`;
+    host.appendChild(siteCard);
+    const siteBtn = siteCard.querySelector('[data-act="site"]') as HTMLButtonElement;
+    siteBtn.addEventListener('click', () => {
+      void (async () => {
+        const result = siteCard.querySelector('[data-slot="site-result"]') as HTMLElement;
+        const name = (siteCard.querySelector('#g2-site-name') as HTMLInputElement)
+          .value.trim().toLowerCase();
+        const fileInput = siteCard.querySelector('#g2-site-files') as HTMLInputElement;
+        const identity = listIdentities().find(
+          i => i.did === this.state.snapshot.activeIdentityDid,
+        );
+        if (!identity) {
+          result.innerHTML = '<div class="g2-alert error">Create an identity first (Identity tab).</div>';
+          return;
+        }
+        if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(name) || !fileInput.files?.length) {
+          result.innerHTML = '<div class="g2-alert error">Give the site a name and pick its folder.</div>';
+          return;
+        }
+        siteBtn.disabled = true;
+        try {
+          const types: Record<string, string> = {
+            html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
+            js: 'text/javascript; charset=utf-8', json: 'application/json',
+            png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml',
+          };
+          const files: Record<string, { cid: string; type: string; size: number }> = {};
+          for (const file of [...fileInput.files]) {
+            const rel = file.webkitRelativePath.split('/').slice(1).join('/') || file.name;
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const res = await this.client.publish(bytes);
+            const ext = rel.split('.').pop()?.toLowerCase() ?? '';
+            files[rel] = { cid: res.cid, type: types[ext] ?? 'application/octet-stream', size: bytes.byteLength };
+          }
+          if (!files['index.html']) throw new Error('folder has no index.html');
+          const manifest = encodeText(JSON.stringify({ gen2site: 1, index: 'index.html', files }));
+          const { cid: manifestCid } = await this.client.publish(manifest);
+          const seq = Number(localStorage.getItem(`gen2.site.seq.${name}`) ?? 0) + 1;
+          const record = await buildNameRecord(
+            { name, did: identity.did, cid: manifestCid, seq },
+            b => signWithIdentity(identity, b),
+          );
+          await this.client.postName(record);
+          localStorage.setItem(`gen2.site.seq.${name}`, String(seq));
+          const url = `/s/${encodeURIComponent(identity.did)}/${name}/`;
+          result.innerHTML = `<div class="g2-alert ok">Site live: <a href="${url}" target="_blank" rel="noopener">${escapeHtml(name)}</a> (v${seq})</div>`;
+        } catch (err) {
+          result.innerHTML = `<div class="g2-alert error">Site publish failed: ${escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
+        } finally {
+          siteBtn.disabled = false;
+        }
+      })();
+    });
+
+
+    const videoCard = document.createElement('section');
+    videoCard.className = 'g2-card';
+    videoCard.style.marginTop = '14px';
+    videoCard.innerHTML = `
+      <h2>Publish a video</h2>
+      <p class="g2-muted g2-small">Your channel is you. The video is chunked,
+      replicated across nodes, and anyone can watch free — no ads, no tracking.</p>
+      <div class="g2-field"><label for="g2-video-title">Title</label>
+        <input id="g2-video-title" type="text" maxlength="120" placeholder="Video title" /></div>
+      <div class="g2-field"><label for="g2-video-file">Video file</label>
+        <input id="g2-video-file" type="file" accept="video/*" /></div>
+      <div class="g2-actions">
+        <button type="button" class="g2-btn primary" data-act="video">Publish video</button>
+      </div>
+      <div data-slot="video-result"></div>`;
+    host.appendChild(videoCard);
+    const videoBtn = videoCard.querySelector('[data-act="video"]') as HTMLButtonElement;
+    videoBtn.addEventListener('click', () => {
+      void (async () => {
+        const result = videoCard.querySelector('[data-slot="video-result"]') as HTMLElement;
+        const title = (videoCard.querySelector('#g2-video-title') as HTMLInputElement).value.trim();
+        const file = (videoCard.querySelector('#g2-video-file') as HTMLInputElement).files?.[0];
+        const identity = listIdentities().find(
+          i => i.did === this.state.snapshot.activeIdentityDid,
+        );
+        if (!identity) {
+          result.innerHTML = '<div class="g2-alert error">Create an identity first (Identity tab).</div>';
+          return;
+        }
+        if (!title || !file) {
+          result.innerHTML = '<div class="g2-alert error">Give it a title and pick the video.</div>';
+          return;
+        }
+        videoBtn.disabled = true;
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const chunkBytes = 256 * 1024;
+          const chunks: string[] = [];
+          for (let offset = 0; offset < bytes.byteLength; offset += chunkBytes) {
+            result.innerHTML = `<p class="g2-muted">Uploading chunk ${chunks.length + 1}…</p>`;
+            const res = await this.client.publish(bytes.subarray(offset, offset + chunkBytes));
+            chunks.push(res.cid);
+          }
+          const manifest = encodeText(JSON.stringify({
+            gen2video: 1, type: file.type || 'video/mp4',
+            size: bytes.byteLength, chunkBytes, chunks,
+          }));
+          const { cid: manifestCid } = await this.client.publish(manifest);
+          const record = await buildAttestation(
+            { cid: manifestCid, did: identity.did, aiAssisted: false, title, tags: ['video'] },
+            b => signWithIdentity(identity, b),
+          );
+          await this.client.postAttestation(record);
+          result.innerHTML = `<div class="g2-alert ok">Video live: <a href="#/watch/${manifestCid}">${escapeHtml(title)}</a></div>`;
+        } catch (err) {
+          result.innerHTML = `<div class="g2-alert error">Video publish failed: ${escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
+        } finally {
+          videoBtn.disabled = false;
+        }
+      })();
+    });
 
     const textarea = card.querySelector('textarea') as HTMLTextAreaElement;
     const cidSlot = card.querySelector('[data-slot="cid"]') as HTMLElement;

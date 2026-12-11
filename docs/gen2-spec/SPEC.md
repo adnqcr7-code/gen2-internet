@@ -254,6 +254,84 @@ and search then work exactly as online. Hosting/seed is only for
 strangers' first introduction across the world — a house, school or
 neighborhood GEN2 needs neither.
 
+### L-22. Websites: signed manifest at a signed name
+
+**Decision:** a website is a manifest content object
+(`{gen2site:1, index, files:{path:{cid,type,size}}}`, max 500 files)
+and the owner's signed name points at it. Any node serves it at
+`/s/<did>/<name>/<path>`, pulling + hash-verifying manifest and files
+from holders on demand, with a sandboxed CSP so a site cannot reach
+the node API. Updating = new manifest + next seq; old versions stay
+addressable by cid forever. Publish via SDK `publishSite()` or the
+UI folder picker. No registrar, no hosting account, no server owns
+the page.
+
+### L-23. Free forever: no ads, no tracking, no data selling
+
+**Decision (Adnan, 2026-12-11):** GEN2 exists to affect the internet
+in a good way. Users and site owners are free: using GEN2 is always
+free, and the protocol/core has **no ads, no tracking, no data
+selling, no engagement algorithms**. Nobody pays with attention or
+personal data. A video platform (a YouTube-like service) can adapt to
+GEN2 — channels as signed names, videos as content, viewers watching
+free with no tracking or ads — and creators earn only through
+voluntary support (L-4), never forced ads. Any future feature that
+needs ads, tracking or data selling to work does not belong in GEN2.
+
+### L-24. Grow, don't scroll: built for the next generation
+
+**Decision (Adnan, 2026-12-11):** GEN2 is for his little brothers'
+generation — keep the internet's good parts, remove the brainwashing.
+Design rules that follow:
+- **You choose who you see.** Following people, chronological feed.
+  No algorithm picks for you, ever (with L-20/L-23).
+- **No addiction mechanics.** No infinite scroll, no autoplay-next,
+  no streaks/likes-count pressure in the core UI. Feeds end.
+- **Show the source.** Every post carries its signed author and
+  origin; reposts keep the original attached. Think before you share.
+- **Create > consume.** Publishing a site/post is as easy as reading
+  one; the home screen pushes making things, not just watching.
+- **Real life wins.** Offline/LAN and local community first; the
+  network should send kids outside with each other, not keep them in.
+
+### L-25. Following is private, local, and chronological
+
+**Decision:** follows live only on the user's device (browser local
+storage) and are never sent to any node — nobody can see who you
+follow, so there is nothing to track or sell. Home feed has
+Following / Latest tabs, strictly chronological, finite: it ends
+with "You're caught up" instead of scrolling forever (L-24).
+
+### L-26. G2TP: GEN2's own transport protocol
+
+**Decision:** nodes talk GEN2-to-GEN2 over **G2TP v1** (UDP 4547,
+`GEN2_UDP=0` disables), not HTTP. Packet: magic/version/type/msgId/
+chunk index+count, 1100-byte chunks, reassembly in any order,
+request retries so packet loss doesn't matter. Messages: ping/pong,
+get→data/notfound, put→stored (cid verified before storing; a lying
+peer cannot poison content). HTTP remains only as a compatibility
+door for normal browsers and as fallback fetch. Roadmap Stage 2.
+
+### L-27. DHT addressing: your key is your address
+
+**Decision:** Kademlia-style DHT (roadmap Stage 3). Node id =
+sha256(did); content key = sha256(cid); XOR distance, k=8, alpha=3
+iterative lookup. The k closest nodes to a key store provider
+records (who holds this cid, capped, expiring by churn). Nodes
+bootstrap from any one peer, announce held cids after gossip, and
+fall back to DHT provider lookup when gossip doesn't know a holder.
+DHT RPC rides G2TP (L-26). No seed/directory required once joined.
+
+### L-28. Video channels: chunked, free, no autoplay-next
+
+**Decision:** a video is a manifest (`gen2video:1`) of 256 KiB chunk
+cids; chunks replicate like any content. Any node streams
+`/stream/<manifestCid>` with Range support, assembling only touched
+chunks, each hash-verified. Channel = the creator (person page /
+signed name); videos are signed posts tagged `video`. Watching is
+free with no ads/tracking (L-23) and nothing autoplays next (L-24).
+Roadmap Stage 4.
+
 ---
 
 ## Resolved Open Questions

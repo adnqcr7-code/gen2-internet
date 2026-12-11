@@ -1,5 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { computeContentId, isContentId } from '@gen2/protocol';
+import {
+  G2TP_PORT,
+  G2tpNode,
+  UdpWire,
+  computeContentId,
+  isContentId,
+  chunksForRange,
+  parseSiteManifest,
+  parseVideoManifest,
+} from '@gen2/protocol';
 import {
   ContentStore,
   NotFoundError,
@@ -12,8 +21,10 @@ import {
 } from '@gen2/storage';
 import { RateLimiter } from '@gen2/security';
 import {
+  DhtNode,
   LanDiscovery,
   PeerBook,
+  dhtId,
   RoutingTable,
   lanAddress,
   exchangePeers,
@@ -58,6 +69,8 @@ export interface BridgeConfig {
   maxStoreItems?: number;
   /** Offline LAN discovery via UDP broadcast (L-21). */
   lan?: boolean;
+  /** G2TP transport UDP port (L-26); 0/undefined disables in tests. */
+  udpPort?: number;
 }
 
 const UTF8 = new TextDecoder();
@@ -89,6 +102,7 @@ export interface PublishResult {
  *   POST /api/names              -> publish a signed name record (L-16)
  *   GET  /api/names/:did/:name   -> resolve a signed name to its cid
  *   GET  /n/:did/:name           -> fetch whatever the name points at
+ *   GET  /s/:did/:name[/path]    -> serve a GEN2 website (L-22)
  *   POST /api/attestations       -> publish a signed author claim (L-17)
  *   GET  /api/attestations/:cid  -> verified author claims for a cid
  *   GET  /api/search?q=...       -> search signed titles/tags (L-19)
@@ -120,6 +134,9 @@ export class Bridge {
   private saveTimer?: ReturnType<typeof setTimeout>;
   private readonly lanEnabled: boolean;
   private lanDiscovery: LanDiscovery | null = null;
+  private readonly udpPort: number;
+  private g2tp: G2tpNode | null = null;
+  readonly dht: DhtNode;
 
   constructor(config: BridgeConfig = {}) {
     this.store = new ContentStore({
@@ -141,6 +158,18 @@ export class Bridge {
     this.replicationFactor =
       config.replicationFactor ?? DEFAULT_REPLICATION_FACTOR;
     this.lanEnabled = config.lan ?? false;
+    this.udpPort = config.udpPort ?? 0;
+    this.dht = new DhtNode({
+      rpc: {
+        findNode: async (peer, targetId) =>
+          this.dhtRpc(peer, { op: 'find_node', targetId }),
+        findProviders: async (peer, key) =>
+          this.dhtRpc(peer, { op: 'find_providers', key }),
+        storeProvider: async (peer, key, provider) => {
+          await this.dhtRpc(peer, { op: 'store_provider', key, provider });
+        },
+      },
+    });
     this.stateFile = config.stateFile;
     if (this.stateFile) this.restoreState();
   }
@@ -197,6 +226,33 @@ export class Bridge {
    * One gossip round: announce to every known peer and merge who they
    * know. This is how a node that only knew one peer learns the rest.
    */
+  private async dhtRpc(peer: { host: string; port: number }, body: object): Promise<any> {
+    if (!this.g2tp) throw new Error('g2tp off');
+    const response = await this.g2tp.dht(
+      JSON.stringify({ ...body, from: { id: this.dht.id, http: this.peers.self } }),
+      peer,
+    );
+    return JSON.parse(response);
+  }
+
+  private handleDht(requestJson: string, from: { host: string; port: number }): string | null {
+    try {
+      const req = JSON.parse(requestJson) as any;
+      if (req.from?.id) {
+        this.dht.addContact({ id: req.from.id, host: from.host, port: from.port, http: req.from.http });
+      }
+      if (req.op === 'find_node') return JSON.stringify(this.dht.handleFindNode(req.targetId));
+      if (req.op === 'find_providers') return JSON.stringify(this.dht.handleFindProviders(req.key));
+      if (req.op === 'store_provider') {
+        this.dht.handleStoreProvider(req.key, req.provider);
+        return JSON.stringify({ ok: true });
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   async gossipRound(): Promise<GossipRoundResult> {
     const result = await exchangePeers(this.peers, {
       provides: this.store.cids().slice(0, MAX_PROVIDES_PER_MESSAGE),
@@ -219,6 +275,20 @@ export class Bridge {
       },
     });
     this.scheduleSave();
+    if (this.g2tp && this.peers.self) {
+      const self = this.peers.self;
+      void (async () => {
+        for (const address of this.peers.addresses().slice(0, 8)) {
+          try {
+            const host = new URL(address).hostname;
+            this.dht.addContact({ id: dhtId(address), host, port: G2TP_PORT, http: address });
+          } catch { /* skip */ }
+        }
+        for (const cid of this.store.cids().slice(0, 64)) {
+          await this.dht.provide(cid, self).catch(() => 0);
+        }
+      })();
+    }
     return result;
   }
 
@@ -439,6 +509,16 @@ export class Bridge {
       return;
     }
 
+    if (req.method === 'GET' && reqUrl.pathname.startsWith('/stream/')) {
+      await this.streamVideo(req, reqUrl, res);
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname.startsWith('/s/')) {
+      await this.serveSite(reqUrl, res);
+      return;
+    }
+
     if (req.method === 'POST' && reqUrl.pathname === '/api/attestations') {
       await this.publishAttestation(req, res);
       return;
@@ -529,6 +609,22 @@ export class Bridge {
         const host = this.lanEnabled ? (lanAddress() ?? '127.0.0.1') : '127.0.0.1';
         this.setSelfAddress(`http://${host}:${actualPort}`);
       }
+      if (this.udpPort > 0 && !this.g2tp) {
+        this.g2tp = new G2tpNode(new UdpWire(this.udpPort), {
+          onGet: cid =>
+            this.store.has(cid) ? this.store.getVerified(cid) : null,
+          onDht: (json, from) => this.handleDht(json, from),
+          onPut: (cid, bytes) => {
+            if (computeContentId(bytes) !== cid) return false;
+            try {
+              this.store.put(bytes);
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        });
+      }
       if (this.lanEnabled && !this.lanDiscovery) {
         this.lanDiscovery = new LanDiscovery({
           httpPort: actualPort,
@@ -543,6 +639,8 @@ export class Bridge {
       this.stopGossip();
       this.lanDiscovery?.stop();
       this.lanDiscovery = null;
+      this.g2tp?.close();
+      this.g2tp = null;
       try {
         this.saveStateNow();
       } catch { /* best effort on shutdown */ }
@@ -941,6 +1039,161 @@ export class Bridge {
       .sort((x, y) => y.score - x.score || y.createdAt - x.createdAt)
       .slice(0, limit);
     this.sendJson(res, 200, { query, results });
+  }
+
+
+  /** Local bytes for a cid, pulling (and verifying) from a holder if needed. */
+  private async fetchCid(cid: string): Promise<Uint8Array | null> {
+    if (this.store.has(cid)) return this.store.getVerified(cid);
+    for (const holder of this.routes.peersFor(cid)) {
+      if (this.g2tp) {
+        try {
+          const host = new URL(holder).hostname;
+          const bytes = await this.g2tp.fetch(cid, { host, port: G2TP_PORT });
+          if (bytes && computeContentId(bytes) === cid) {
+            try { this.store.put(bytes); } catch { /* serve anyway */ }
+            return bytes;
+          }
+        } catch { /* fall through to HTTP */ }
+      }
+      try {
+        const remote = await fetch(`${holder}/c/${cid}`, {
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!remote.ok) continue;
+        const bytes = new Uint8Array(await remote.arrayBuffer());
+        if (computeContentId(bytes) !== cid) continue;
+        try {
+          this.store.put(bytes);
+        } catch { /* quota full: still serve what we fetched */ }
+        return bytes;
+      } catch { /* try next holder */ }
+    }
+    if (this.g2tp && this.dht.size > 0) {
+      const providers = await this.dht.findProviders(cid).catch(() => []);
+      for (const provider of providers) {
+        if (provider === this.peers.self) continue;
+        try {
+          const host = new URL(provider).hostname;
+          const bytes = await this.g2tp.fetch(cid, { host, port: G2TP_PORT });
+          if (bytes && computeContentId(bytes) === cid) {
+            try { this.store.put(bytes); } catch { /* serve anyway */ }
+            return bytes;
+          }
+        } catch { /* next provider */ }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Serve a GEN2 website (L-22): signed name -> manifest -> files.
+   * Sandboxed CSP: a site can run its own scripts but cannot reach the
+   * node API or other sites' storage.
+   */
+  private async serveSite(reqUrl: URL, res: ServerResponse): Promise<void> {
+    const parts = reqUrl.pathname.slice('/s/'.length).split('/');
+    const [rawDid, name, ...rest] = parts;
+    const record =
+      rawDid && name
+        ? this.names.get(decodeURIComponent(rawDid), name)
+        : undefined;
+    if (!record) {
+      this.sendJson(res, 404, { error: 'name_not_found' });
+      return;
+    }
+    const manifestBytes = await this.fetchCid(record.cid);
+    const manifest = manifestBytes ? parseSiteManifest(manifestBytes) : null;
+    if (!manifest) {
+      this.sendJson(res, 404, { error: 'not_a_site', cid: record.cid });
+      return;
+    }
+    const path = rest.filter(Boolean).join('/') || manifest.index;
+    const file = manifest.files[path] ??
+      manifest.files[`${path.replace(/\/$/, '')}/index.html`];
+    if (!file) {
+      this.sendJson(res, 404, { error: 'site_file_not_found', path });
+      return;
+    }
+    const bytes = await this.fetchCid(file.cid);
+    if (!bytes) {
+      this.sendJson(res, 404, { error: 'content_not_here', cid: file.cid });
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': file.type,
+      'Content-Length': String(bytes.byteLength),
+      'Cache-Control': 'public, max-age=300',
+      'ETag': `"${file.cid}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy':
+        "sandbox allow-scripts; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+    });
+    res.end(bytes);
+  }
+
+
+  /** Stream a GEN2 video (L-28) with HTTP Range, chunk by chunk. */
+  private async streamVideo(
+    req: IncomingMessage,
+    reqUrl: URL,
+    res: ServerResponse,
+  ): Promise<void> {
+    const cid = reqUrl.pathname.slice('/stream/'.length);
+    if (!isContentId(cid)) {
+      this.sendJson(res, 400, { error: 'invalid_cid' });
+      return;
+    }
+    const manifestBytes = await this.fetchCid(cid);
+    const manifest = manifestBytes ? parseVideoManifest(manifestBytes) : null;
+    if (!manifest) {
+      this.sendJson(res, 404, { error: 'not_a_video', cid });
+      return;
+    }
+    let start = 0;
+    let end = manifest.size - 1;
+    const range = req.headers.range;
+    if (typeof range === 'string') {
+      const match = range.match(/^bytes=(\d*)-(\d*)$/);
+      if (match) {
+        if (match[1]) start = Number(match[1]);
+        if (match[2]) end = Math.min(Number(match[2]), end);
+        if (!match[1] && match[2]) {
+          start = Math.max(0, manifest.size - Number(match[2]));
+          end = manifest.size - 1;
+        }
+      }
+    }
+    if (start > end || start >= manifest.size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${manifest.size}` });
+      res.end();
+      return;
+    }
+    const parts: Uint8Array[] = [];
+    for (const index of chunksForRange(manifest, start, end)) {
+      const chunk = await this.fetchCid(manifest.chunks[index]!);
+      if (!chunk) {
+        this.sendJson(res, 404, {
+          error: 'chunk_not_here',
+          cid: manifest.chunks[index],
+        });
+        return;
+      }
+      const chunkStart = index * manifest.chunkBytes;
+      const from = Math.max(0, start - chunkStart);
+      const to = Math.min(chunk.byteLength, end - chunkStart + 1);
+      parts.push(chunk.subarray(from, to));
+    }
+    const body = Buffer.concat(parts.map(p => Buffer.from(p)));
+    res.writeHead(range ? 206 : 200, {
+      'Content-Type': manifest.type,
+      'Content-Length': String(body.byteLength),
+      'Accept-Ranges': 'bytes',
+      'Content-Range': `bytes ${start}-${end}/${manifest.size}`,
+      'Cache-Control': 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(body);
   }
 
   private respondBytes(res: ServerResponse, bytes: Uint8Array, cid: string): void {

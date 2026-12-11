@@ -23,3 +23,12 @@ export {
   type LanHello,
   type LanDiscoveryOptions,
 } from './lan.ts';
+export {
+  DhtNode,
+  dhtId,
+  xorDistance,
+  DHT_K,
+  DHT_ALPHA,
+  type DhtContact,
+  type DhtRpc,
+} from './dht.ts';

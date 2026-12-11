@@ -10,12 +10,14 @@
  *   #/identity           identity manager
  */
 
-export type RouteName = 'home' | 'publish' | 'view' | 'explore' | 'peers' | 'identity';
+export type RouteName = 'home' | 'publish' | 'view' | 'explore' | 'peers' | 'identity' | 'site' | 'person' | 'watch';
 
 export interface Route {
   name: RouteName;
   cid?: string;
   query?: string;
+  did?: string;
+  siteName?: string;
 }
 
 export function parseHash(hash: string): Route {
@@ -32,6 +34,17 @@ export function parseHash(hash: string): Route {
   if (first === 'identity') return { name: 'identity' };
   if (first === 'c' && typeof second === 'string' && second.length > 0) {
     return { name: 'view', cid: second };
+  }
+  if (first === 'site' && second && segments[2]) {
+    return {
+      name: 'site',
+      did: decodeURIComponent(second),
+      siteName: segments[2],
+    };
+  }
+  if (first === 'watch' && second) return { name: 'watch', cid: second };
+  if (first === 'person' && second) {
+    return { name: 'person', did: decodeURIComponent(second) };
   }
   return { name: 'home' };
 }
@@ -50,6 +63,12 @@ export function routeHref(route: Route): string {
       return '#/peers';
     case 'identity':
       return '#/identity';
+    case 'site':
+      return `#/site/${encodeURIComponent(route.did ?? '')}/${route.siteName ?? ''}`;
+    case 'person':
+      return `#/person/${encodeURIComponent(route.did ?? '')}`;
+    case 'watch':
+      return `#/watch/${route.cid ?? ''}`;
   }
 }
 

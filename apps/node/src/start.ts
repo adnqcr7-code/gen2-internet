@@ -39,6 +39,10 @@ const node = new Gen2Node({
     ? Number(process.env.GEN2_MAX_STORE_ITEMS)
     : undefined,
   lan: process.env.GEN2_LAN !== '0',
+  udpPort:
+    process.env.GEN2_UDP === '0'
+      ? 0
+      : Number(process.env.GEN2_UDP_PORT ?? 4547),
 });
 const actualPort = await node.listen(port);
 
@@ -82,6 +86,11 @@ if (seedUrls.length > 0) {
 node.bridge.startGossip(gossipMs);
 if (gossipMs > 0) console.log(`Gossip + auto-replication every ${gossipMs}ms (GEN2_GOSSIP_MS=0 disables)`);
 console.log(`Replication factor: ${node.bridge.replicationFactor} copies per cid`);
+console.log(
+  process.env.GEN2_UDP === '0'
+    ? 'G2TP transport: off (GEN2_UDP=0)'
+    : `G2TP transport: udp/${process.env.GEN2_UDP_PORT ?? 4547} (GEN2's own protocol)`,
+);
 console.log(
   process.env.GEN2_LAN === '0'
     ? 'LAN discovery: off (GEN2_LAN=0)'

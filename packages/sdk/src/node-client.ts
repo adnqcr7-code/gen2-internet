@@ -1,4 +1,14 @@
-import { computeContentId, isContentId } from '@gen2/protocol';
+import {
+  buildSiteManifest,
+  computeContentId,
+  encodeSiteManifest,
+  isContentId,
+  VIDEO_CHUNK_BYTES,
+  buildVideoManifest,
+  encodeVideoManifest,
+  siteFileType,
+  type SiteFile,
+} from '@gen2/protocol';
 import {
   parsePeerAddress,
   type PeerAddress,
@@ -267,6 +277,75 @@ export class NodeClient {
     return (await this.json(res)) as {
       cid: string;
       attestations: Attestation[];
+    };
+  }
+
+  /**
+   * Publish a whole website (L-22): upload every file, publish the
+   * manifest, and point the signed name at it. Update = call again
+   * with seq + 1. Returns the site URL on this node.
+   */
+  async publishSite(
+    files: Record<string, Uint8Array>,
+    input: { name: string; did: string; seq: number },
+    secretKey: SecretKeyBytes,
+  ): Promise<{ manifestCid: string; url: string }> {
+    const entries: Record<string, SiteFile> = {};
+    for (const [path, bytes] of Object.entries(files)) {
+      const { cid } = await this.push(bytes);
+      entries[path] = { cid, type: siteFileType(path), size: bytes.byteLength };
+    }
+    const manifest = buildSiteManifest(entries);
+    const { cid: manifestCid } = await this.push(
+      encodeSiteManifest(manifest),
+    );
+    await this.signAndPublishName(
+      { name: input.name, did: input.did, cid: manifestCid, seq: input.seq },
+      secretKey,
+    );
+    return {
+      manifestCid,
+      url: `${this.address}/s/${encodeURIComponent(input.did)}/${input.name}/`,
+    };
+  }
+
+  /**
+   * Publish a video (L-28): chunk it, upload chunks, publish the
+   * manifest, sign it with title/tags so it shows in feed/search.
+   * Channel = the author's person page / signed name.
+   */
+  async publishVideo(
+    bytes: Uint8Array,
+    input: { did: string; title: string; tags?: string[]; type?: string },
+    secretKey: SecretKeyBytes,
+  ): Promise<{ manifestCid: string; streamUrl: string; chunks: number }> {
+    const chunks: string[] = [];
+    for (let offset = 0; offset < bytes.byteLength; offset += VIDEO_CHUNK_BYTES) {
+      const { cid } = await this.push(
+        bytes.subarray(offset, offset + VIDEO_CHUNK_BYTES),
+      );
+      chunks.push(cid);
+    }
+    const manifest = buildVideoManifest({
+      type: input.type ?? 'video/mp4',
+      size: bytes.byteLength,
+      chunks,
+    });
+    const { cid: manifestCid } = await this.push(encodeVideoManifest(manifest));
+    const attestation = createAttestation(
+      {
+        cid: manifestCid,
+        did: input.did,
+        title: input.title,
+        tags: [...new Set(['video', ...(input.tags ?? [])])],
+      },
+      secretKey,
+    );
+    await this.publishAttestation(attestation);
+    return {
+      manifestCid,
+      streamUrl: `${this.address}/stream/${manifestCid}`,
+      chunks: chunks.length,
     };
   }
 
