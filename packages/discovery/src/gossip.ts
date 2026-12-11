@@ -207,7 +207,22 @@ type FetchFn = typeof fetch;
  */
 export async function exchangePeers(
   book: PeerBook,
-  opts: { fetchFn?: FetchFn; timeoutMs?: number } = {},
+  opts: {
+    fetchFn?: FetchFn;
+    timeoutMs?: number;
+    /** Cids this node holds, announced so peers can route/replicate. */
+    provides?: string[];
+    /** Called with each peer's announced cids (unvalidated strings). */
+    onProvides?: (peer: PeerAddress, cids: string[]) => void;
+    /** Signed name records to announce (opaque to discovery; verified by caller). */
+    names?: unknown[];
+    /** Called with each peer's announced name records (unverified). */
+    onNames?: (peer: PeerAddress, records: unknown[]) => void;
+    /** Signed attestations to announce (opaque; verified by caller). */
+    attestations?: unknown[];
+    /** Called with each peer's announced attestations (unverified). */
+    onAttestations?: (peer: PeerAddress, records: unknown[]) => void;
+  } = {},
 ): Promise<GossipRoundResult> {
   const fetchFn = opts.fetchFn ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 5_000;
@@ -226,6 +241,9 @@ export async function exchangePeers(
           body: JSON.stringify({
             address: book.self,
             peers: book.addresses(),
+            provides: opts.provides ?? [],
+            names: opts.names ?? [],
+            attestations: opts.attestations ?? [],
           }),
           signal: controller.signal,
         });
@@ -233,9 +251,24 @@ export async function exchangePeers(
         const body = (await res.json()) as {
           self?: unknown;
           peers?: unknown;
+          provides?: unknown;
+          names?: unknown;
+          attestations?: unknown;
         };
         learned += book.add(body.self, 'gossip') ? 1 : 0;
         learned += book.merge(body.peers, 'gossip');
+        if (opts.onAttestations && Array.isArray(body.attestations)) {
+          opts.onAttestations(peer, body.attestations);
+        }
+        if (opts.onNames && Array.isArray(body.names)) {
+          opts.onNames(peer, body.names);
+        }
+        if (opts.onProvides && Array.isArray(body.provides)) {
+          opts.onProvides(
+            peer,
+            body.provides.filter((c): c is string => typeof c === 'string'),
+          );
+        }
         book.recordSuccess(peer);
       } catch {
         failed += 1;

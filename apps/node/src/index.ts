@@ -6,4 +6,5 @@ export {
   cidOfJson,
   type BridgeConfig,
   type PublishResult,
+  type ReplicationRoundResult,
 } from './bridge.ts';

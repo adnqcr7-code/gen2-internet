@@ -4,7 +4,7 @@ export {
   identityFromPublicKey,
   signByteContent,
 } from './identity.ts';
-export { generateKeyPair, type KeyPair } from './keypair.ts';
+export { generateKeyPair, ed25519Sign, ed25519Verify, type KeyPair } from './keypair.ts';
 export { signContent, verifySignature } from './signing.ts';
 export { didFromPublicKey, isDid, publicKeyFromDid, DID_PREFIX } from './did.ts';
 export { verifySignedContent } from './verification.ts';
@@ -15,4 +15,14 @@ export type {
   SignatureBytes,
   SignedContent,
   VerificationResult,
-} from './types.ts';
+} from './types.ts';export {
+  createNameRecord,
+  verifyNameRecord,
+  canonicalNameBytes,
+  isValidName,
+  NameStore,
+  MAX_NAMES_PER_MESSAGE,
+  type NameRecord,
+  type NameVerifyResult,
+  type NameAcceptResult,
+} from './names.ts';

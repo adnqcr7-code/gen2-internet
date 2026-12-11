@@ -3,6 +3,15 @@ import {
   parsePeerAddress,
   type PeerAddress,
 } from '@gen2/discovery';
+import {
+  createNameRecord,
+  type NameRecord,
+  type SecretKeyBytes,
+} from '@gen2/identity';
+import {
+  createAttestation,
+  type Attestation,
+} from '@gen2/provenance';
 
 export interface PublishResult {
   cid: string;
@@ -37,6 +46,12 @@ export interface PeersResult {
 export interface FindResult {
   cid: string;
   holders: string[];
+}
+
+export interface ReplicationResult {
+  factor: number;
+  self: string | null;
+  content: { cid: string; holders: string[]; desired: string[] }[];
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -161,6 +176,96 @@ export class NodeClient {
     }
     const res = await this.request(`/api/find/${cid}`);
     return (await this.json(res)) as FindResult;
+  }
+
+  /** Replication status: holders vs desired holders per cid (L-15). */
+  async replication(): Promise<ReplicationResult> {
+    const res = await this.request('/api/replication');
+    return (await this.json(res)) as ReplicationResult;
+  }
+
+  /** Publish a signed name record to this node (L-16). */
+  async publishName(record: NameRecord): Promise<{ ok: boolean; updated: boolean; record: NameRecord }> {
+    const res = await this.request('/api/names', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+    return (await this.json(res)) as { ok: boolean; updated: boolean; record: NameRecord };
+  }
+
+  /** Sign a name -> cid pointer with your key and publish it. */
+  async signAndPublishName(
+    input: { name: string; did: string; cid: string; seq: number },
+    secretKey: SecretKeyBytes,
+  ): Promise<NameRecord> {
+    const record = createNameRecord(input, secretKey);
+    await this.publishName(record);
+    return record;
+  }
+
+  /** Resolve a signed name to its current record (cid + seq). */
+  async resolveName(did: string, name: string): Promise<NameRecord> {
+    const res = await this.request(
+      `/api/names/${encodeURIComponent(did)}/${encodeURIComponent(name)}`,
+    );
+    return (await this.json(res)) as NameRecord;
+  }
+
+  /** All signed name records this node knows. */
+  async names(): Promise<{ names: NameRecord[] }> {
+    const res = await this.request('/api/names');
+    return (await this.json(res)) as { names: NameRecord[] };
+  }
+
+  /** Publish a signed author attestation for a cid (L-17). */
+  async publishAttestation(
+    attestation: Attestation,
+  ): Promise<{ ok: boolean; updated: boolean; attestation: Attestation }> {
+    const res = await this.request('/api/attestations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(attestation),
+    });
+    return (await this.json(res)) as {
+      ok: boolean;
+      updated: boolean;
+      attestation: Attestation;
+    };
+  }
+
+  /**
+   * Signed publishing: push bytes, then sign + publish an author
+   * attestation for the resulting cid (with optional AI disclosure).
+   */
+  async publishSigned(
+    bytes: Uint8Array,
+    input: {
+      did: string;
+      aiAssisted?: boolean;
+      derivedFrom?: string;
+      note?: string;
+    },
+    secretKey: SecretKeyBytes,
+  ): Promise<{ cid: string; attestation: Attestation }> {
+    const { cid } = await this.push(bytes);
+    const attestation = createAttestation({ cid, ...input }, secretKey);
+    await this.publishAttestation(attestation);
+    return { cid, attestation };
+  }
+
+  /** Verified author claims for a cid known to this node. */
+  async attestations(
+    cid: string,
+  ): Promise<{ cid: string; attestations: Attestation[] }> {
+    if (!isContentId(cid)) {
+      throw new TypeError(`invalid content id: ${JSON.stringify(cid)}`);
+    }
+    const res = await this.request(`/api/attestations/${cid}`);
+    return (await this.json(res)) as {
+      cid: string;
+      attestations: Attestation[];
+    };
   }
 
   /** Simple liveness probe. */

@@ -167,6 +167,48 @@ a DHT may still be added later behind the same `PeerBook` surface.
 A public node must advertise its reachable origin (`GEN2_SELF_URL`);
 the loopback default is for local use only.
 
+### L-15. Auto-replication: every cid lives on at least N nodes
+
+**Decision:** content must survive its original node going offline. Gossip
+announces carry `provides` (cids held, capped and validated), so nodes learn
+who holds what without a central index. Placement is deterministic — peers
+ranked by `sha256(cid + address)` — so all nodes agree on the desired
+holders with no coordinator, and different cids spread across different
+peers. Each node pushes cids it holds toward the replication factor
+(default 3, `GEN2_REPLICATION_FACTOR`) and pulls cids it should hold but
+doesn't; bytes are always verified against the cid before acceptance.
+`GET /api/replication` exposes holders vs desired holders. Replication is
+best-effort background maintenance on the gossip interval, plus an immediate
+round on publish; an offline peer means the next-ranked peer is tried.
+
+### L-16. Signed names: mutable pointers owned by a key
+
+**Decision:** a name is a signed record `{ name, did, cid, seq, updatedAt,
+signature }` where the signature (Ed25519, over a canonical
+`gen2-name-v1` encoding) verifies against the did itself. The address is
+`<did>/<name>` — names are scoped to their owner, so there is no global
+registry, no registrar, and no squatting; two people can both have a
+"blog". Sequence numbers only move forward: a lower seq is a replay and is
+rejected, the same seq with a different cid is a conflict. Records spread
+through gossip announces (capped, each verified before storage) and are
+served at `GET /api/names/:did/:name` (resolve) and `GET /n/:did/:name`
+(fetch the pointed-at content). Only the key owner can move their name;
+losing the key means losing the name (recovery is OQ-13).
+
+### L-17. Signed publishing: provenance attestations, not gates
+
+**Decision:** an author attestation is a signed claim `{ cid, did,
+kind: "author", aiAssisted, derivedFrom?, note?, createdAt, signature }`
+verified against the did itself, stored separately from the content so the
+cid stays the hash of the raw bytes. AI assistance is disclosed in the
+claim (L-7), derivation from a parent cid can be declared, and claims
+spread through gossip (capped, verified before storage) via
+`POST /api/attestations` / `GET /api/attestations/:cid`. One claim per
+(cid, did); a newer claim replaces the author's older one. Unsigned
+content remains first-class — provenance is transparent information for
+readers and ranking, never a publishing gate (L-9). A claim proves the
+key holder *claimed* authorship; it cannot prove they created it first.
+
 ---
 
 ## Resolved Open Questions
@@ -210,14 +252,22 @@ Until decided, browsers use the HTTP bridge.
 
 ### OQ-8. Address formats beyond raw URLs
 
-Manual addressing is currently a bare `http(s)` origin. Decide whether to add
-a structured multi-address (`host:port:key`, transport hints, TLS trust
-pinning) and how names map to addresses.
+Partially resolved: content names are `<did>/<name>` signed pointers (L-16).
+Still open: peer multi-addresses (`host:port:key`, transport hints, TLS
+trust pinning) and human-memorable aliases for dids.
+
+### OQ-13. Key loss and name recovery
+
+A signed name dies with its key. Decide whether recovery (social recovery,
+pre-signed rotation records, expiry + reclaim) exists, and how it avoids
+becoming a central authority.
 
 ### OQ-9. Quota, retention, and garbage collection policy
 
-Storage enforces quotas; retention (who keeps which content, when it may be
-evicted) is not yet designed. Replication semantics depend on this.
+Partially resolved: replication semantics are locked as **L-15** (factor,
+deterministic placement, provides announcements). Still open: eviction/GC
+when a node's quota fills, and whether unpopular content may drop below the
+factor.
 
 ### OQ-10. Voluntary economy details
 
@@ -239,6 +289,24 @@ L-8/L-11 imply public versioned protocol changes; the concrete mechanism
 ---
 
 ## Changelog
+
+- **2026-12-10:** signed publishing (L-17): attestations in
+  `@gen2/provenance`, `POST /api/attestations`,
+  `GET /api/attestations/:cid`, gossip propagation, SDK
+  `publishSigned()/attestations()`; forged claims rejected, AI disclosure
+  is inside the signature, verified in tests and a live two-node demo.
+
+- **2026-12-10:** signed names (L-16): name records + `NameStore` in
+  `@gen2/identity`, `POST /api/names`, `GET /api/names/:did/:name`,
+  `GET /n/:did/:name`, gossip propagation, SDK
+  `signAndPublishName()/resolveName()`; forged and replayed records are
+  rejected, verified in tests and a live two-node demo.
+
+- **2026-12-10:** auto-replication (L-15): `provides` in gossip announces,
+  deterministic placement in `@gen2/storage`, push/pull replication rounds
+  on the bridge, `GET /api/replication`, SDK `replication()`,
+  `GEN2_REPLICATION_FACTOR`; verified live — content published on node A
+  was fetched from C after A was killed.
 
 - **2026-12-10:** gossip peer discovery (L-14): `PeerBook` + peer exchange
   in `@gen2/discovery`, `/api/peers`, `/api/peers/announce`, `/api/find/:cid`

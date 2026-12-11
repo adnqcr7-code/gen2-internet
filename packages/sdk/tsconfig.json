@@ -5,8 +5,20 @@
     "outDir": "dist"
   },
   "references": [
-    { "path": "../../packages/protocol" },
-    { "path": "../../packages/discovery" }
+    {
+      "path": "../../packages/protocol"
+    },
+    {
+      "path": "../../packages/discovery"
+    },
+    {
+      "path": "../identity"
+    },
+    {
+      "path": "../provenance"
+    }
   ],
-  "include": ["src"]
+  "include": [
+    "src"
+  ]
 }

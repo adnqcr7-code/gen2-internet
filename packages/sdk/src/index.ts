@@ -6,6 +6,7 @@ export type {
   KnownPeer,
   PeersResult,
   FindResult,
+  ReplicationResult,
 } from './node-client.ts';
 export {
   parsePeerAddress,
@@ -18,4 +19,5 @@ export {
   type PeerAddress,
   type PeerRecord,
   type RouteHint,
-} from '@gen2/discovery';
+} from '@gen2/discovery';export { createNameRecord, type NameRecord } from '@gen2/identity';
+export { createAttestation, type Attestation } from '@gen2/provenance';

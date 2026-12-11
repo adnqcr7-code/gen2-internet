@@ -1,6 +1,15 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { computeContentId, isContentId } from '@gen2/protocol';
-import { ContentStore, NotFoundError, type KeyValueStore } from '@gen2/storage';
+import {
+  ContentStore,
+  NotFoundError,
+  desiredHolders,
+  rankPeers,
+  validProvides,
+  DEFAULT_REPLICATION_FACTOR,
+  MAX_PROVIDES_PER_MESSAGE,
+  type KeyValueStore,
+} from '@gen2/storage';
 import { RateLimiter } from '@gen2/security';
 import {
   PeerBook,
@@ -10,6 +19,16 @@ import {
   type GossipRoundResult,
 } from '@gen2/discovery';
 import { serveUi } from './ui.ts';
+import {
+  NameStore,
+  MAX_NAMES_PER_MESSAGE,
+  type NameRecord,
+} from '@gen2/identity';
+import {
+  AttestationStore,
+  MAX_ATTESTATIONS_PER_MESSAGE,
+  type Attestation,
+} from '@gen2/provenance';
 
 export interface BridgeConfig {
   /** Body size ceiling for publish requests (default 8 MiB). */
@@ -26,10 +45,19 @@ export interface BridgeConfig {
   peers?: string[];
   /** Cap on known peers (default 256). */
   maxPeers?: number;
+  /** Copies of each cid the network should hold (default 3; <=1 disables). */
+  replicationFactor?: number;
 }
 
 const UTF8 = new TextDecoder();
 const JSON_LIMIT = 4 * 1024 * 1024;
+
+export interface ReplicationRoundResult {
+  checked: number;
+  pushed: number;
+  pulled: number;
+  failed: number;
+}
 
 export interface PublishResult {
   cid: string;
@@ -46,6 +74,12 @@ export interface PublishResult {
  *   POST /api/peers/announce     -> exchange peer lists with another node
  *   POST /api/peers              -> manually add one peer
  *   GET  /api/find/:cid          -> which known peers hold a cid
+ *   GET  /api/replication        -> holders vs desired holders per cid
+ *   POST /api/names              -> publish a signed name record (L-16)
+ *   GET  /api/names/:did/:name   -> resolve a signed name to its cid
+ *   GET  /n/:did/:name           -> fetch whatever the name points at
+ *   POST /api/attestations       -> publish a signed author claim (L-17)
+ *   GET  /api/attestations/:cid  -> verified author claims for a cid
  *   GET  /health                 -> liveness
  *   GET  /                       -> GEN2 Browser web UI (see ./ui.ts)
  *   GET  /ui/*                   -> compiled UI modules + styles
@@ -60,10 +94,15 @@ export class Bridge {
   readonly peers: PeerBook;
   /** Observational cid -> holders index, fed by publish/mirror/find. */
   readonly routes = new RoutingTable();
+  /** Verified signed name records (mutable pointers, L-16). */
+  readonly names = new NameStore();
+  /** Verified author attestations (signed publishing, L-17). */
+  readonly attestations = new AttestationStore();
   private readonly limiter: RateLimiter;
   private readonly announceLimiter: RateLimiter;
   private readonly maxPayloadBytes: number;
   private gossipTimer?: ReturnType<typeof setInterval>;
+  readonly replicationFactor: number;
 
   constructor(config: BridgeConfig = {}) {
     this.store = new ContentStore({ backend: config.backend });
@@ -78,6 +117,8 @@ export class Bridge {
       maxPeers: config.maxPeers,
     });
     for (const peer of config.peers ?? []) this.peers.add(peer, 'seed');
+    this.replicationFactor =
+      config.replicationFactor ?? DEFAULT_REPLICATION_FACTOR;
   }
 
   /** Set/override the origin this node advertises to peers. */
@@ -90,7 +131,122 @@ export class Bridge {
    * know. This is how a node that only knew one peer learns the rest.
    */
   gossipRound(): Promise<GossipRoundResult> {
-    return exchangePeers(this.peers);
+    return exchangePeers(this.peers, {
+      provides: this.store.cids().slice(0, MAX_PROVIDES_PER_MESSAGE),
+      onProvides: (peer, cids) => {
+        for (const cid of validProvides(cids)) this.routes.associate(cid, peer);
+      },
+      names: this.names.list().slice(0, MAX_NAMES_PER_MESSAGE),
+      onNames: (_peer, records) => {
+        for (const record of records.slice(0, MAX_NAMES_PER_MESSAGE)) {
+          this.names.accept(record);
+        }
+      },
+      attestations: this.attestations
+        .list()
+        .slice(0, MAX_ATTESTATIONS_PER_MESSAGE),
+      onAttestations: (_peer, records) => {
+        for (const record of records.slice(0, MAX_ATTESTATIONS_PER_MESSAGE)) {
+          this.attestations.accept(record);
+        }
+      },
+    });
+  }
+
+  /**
+   * One auto-replication round (L-15): push cids we hold to their desired
+   * holders, and pull cids we should hold but don't. Placement is
+   * deterministic (see @gen2/storage replication), so nodes agree on who
+   * should hold what without a coordinator. Failures are counted, not
+   * thrown — an offline peer just means the next-ranked peer is tried.
+   */
+  async replicateRound(): Promise<ReplicationRoundResult> {
+    const result: ReplicationRoundResult = {
+      checked: 0, pushed: 0, pulled: 0, failed: 0,
+    };
+    const self = this.peers.self;
+    if (!self || this.replicationFactor <= 1) return result;
+    const everyone = [self, ...this.peers.addresses()];
+    if (everyone.length < 2) return result;
+
+    const cids = new Set<string>([
+      ...this.store.cids(),
+      ...this.routes.routes().map(r => r.cid),
+    ]);
+    for (const cid of cids) {
+      result.checked += 1;
+      const holders = new Set<string>(this.routes.peersFor(cid));
+      if (this.store.has(cid)) holders.add(self);
+      const desired = desiredHolders(cid, everyone, this.replicationFactor);
+
+      if (this.store.has(cid)) {
+        // Fill up to the factor: desired holders first, then next-ranked.
+        const targets = rankPeers(cid, everyone).filter(
+          peer => peer !== self && !holders.has(peer),
+        );
+        const want = Math.min(
+          this.replicationFactor - holders.size,
+          targets.length,
+        );
+        // Prefer desired holders among the targets.
+        targets.sort(
+          (x, y) =>
+            Number(desired.includes(y)) - Number(desired.includes(x)),
+        );
+        for (const target of targets.slice(0, Math.max(0, want))) {
+          try {
+            await this.pushTo(target, cid);
+            holders.add(target);
+            result.pushed += 1;
+          } catch {
+            result.failed += 1;
+          }
+        }
+      } else if (
+        desired.includes(self) &&
+        holders.size < this.replicationFactor
+      ) {
+        // We are a desired holder but don't have it: pull from a holder.
+        for (const holder of holders) {
+          try {
+            await this.pullFrom(holder, cid);
+            result.pulled += 1;
+            break;
+          } catch {
+            result.failed += 1;
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Push one cid's bytes to a peer; verifies the cid it reports back. */
+  private async pushTo(peer: string, cid: string): Promise<void> {
+    const bytes = this.store.getVerified(cid);
+    const res = await fetch(`${peer}/api/publish`, {
+      method: 'POST',
+      body: bytes,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`push to ${peer} -> ${res.status}`);
+    const body = (await res.json()) as { cid?: unknown };
+    if (body.cid !== cid) throw new Error(`peer ${peer} stored wrong cid`);
+    this.routes.associate(cid, parsePeerAddress(peer));
+  }
+
+  /** Pull one cid from a holder; verifies bytes against the cid. */
+  private async pullFrom(peer: string, cid: string): Promise<void> {
+    const res = await fetch(`${peer}/c/${cid}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new Error(`pull from ${peer} -> ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (computeContentId(bytes) !== cid) {
+      throw new Error(`bytes from ${peer} do not hash to ${cid}`);
+    }
+    this.store.put(bytes);
+    if (this.peers.self) this.routes.associate(cid, this.peers.self);
   }
 
   /** Gossip on an interval until stopGossip() / server close. */
@@ -98,7 +254,9 @@ export class Bridge {
     this.stopGossip();
     if (intervalMs <= 0) return;
     this.gossipTimer = setInterval(() => {
-      this.gossipRound().catch(() => undefined);
+      this.gossipRound()
+        .then(() => this.replicateRound())
+        .catch(() => undefined);
     }, intervalMs);
     this.gossipTimer.unref?.();
   }
@@ -159,6 +317,80 @@ export class Bridge {
       return;
     }
 
+    if (req.method === 'GET' && reqUrl.pathname === '/api/replication') {
+      this.sendJson(res, 200, this.replicationStatus());
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/names') {
+      await this.publishName(req, res);
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname === '/api/names') {
+      this.sendJson(res, 200, { names: this.names.list() });
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname.startsWith('/api/names/')) {
+      const parts = reqUrl.pathname.slice('/api/names/'.length).split('/');
+      const record =
+        parts.length === 2
+          ? this.names.get(decodeURIComponent(parts[0]!), parts[1]!)
+          : undefined;
+      if (!record) {
+        this.sendJson(res, 404, { error: 'name_not_found' });
+        return;
+      }
+      this.sendJson(res, 200, record);
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname.startsWith('/n/')) {
+      const parts = reqUrl.pathname.slice('/n/'.length).split('/');
+      const record =
+        parts.length === 2
+          ? this.names.get(decodeURIComponent(parts[0]!), parts[1]!)
+          : undefined;
+      if (!record) {
+        this.sendJson(res, 404, { error: 'name_not_found' });
+        return;
+      }
+      if (this.store.has(record.cid)) {
+        this.respondBytes(res, this.store.getVerified(record.cid), record.cid);
+        return;
+      }
+      const holder = this.routes.peersFor(record.cid)[0];
+      if (holder) {
+        res.writeHead(307, { Location: `${holder}/c/${record.cid}` });
+        res.end();
+        return;
+      }
+      this.sendJson(res, 404, { error: 'content_not_here', cid: record.cid });
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/attestations') {
+      await this.publishAttestation(req, res);
+      return;
+    }
+
+    if (
+      req.method === 'GET' &&
+      reqUrl.pathname.startsWith('/api/attestations/')
+    ) {
+      const cid = reqUrl.pathname.slice('/api/attestations/'.length);
+      if (!isContentId(cid)) {
+        this.sendJson(res, 400, { error: 'invalid_cid' });
+        return;
+      }
+      this.sendJson(res, 200, {
+        cid,
+        attestations: this.attestations.forCid(cid),
+      });
+      return;
+    }
+
     if (req.method === 'GET' && reqUrl.pathname.startsWith('/api/find/')) {
       await this.find(reqUrl.pathname.slice('/api/find/'.length), res);
       return;
@@ -210,6 +442,8 @@ export class Bridge {
     try {
       const cid = this.store.put(bytes);
       if (this.peers.self) this.routes.associate(cid, this.peers.self);
+      // Spread new content to its desired holders right away (L-15).
+      void this.replicateRound().catch(() => undefined);
       const size = bytes.byteLength;
       const payload: PublishResult = { cid, url: `/c/${cid}`, size };
       this.sendJson(res, 201, payload, {
@@ -301,11 +535,35 @@ export class Bridge {
     if (body === null) return;
     let learned = this.peers.add(body.address, 'announce') ? 1 : 0;
     learned += this.peers.merge(body.peers, 'gossip');
+    if (Array.isArray(body.names)) {
+      for (const record of body.names.slice(0, MAX_NAMES_PER_MESSAGE)) {
+        this.names.accept(record);
+      }
+    }
+    if (Array.isArray(body.attestations)) {
+      for (const record of body.attestations.slice(
+        0,
+        MAX_ATTESTATIONS_PER_MESSAGE,
+      )) {
+        this.attestations.accept(record);
+      }
+    }
+    try {
+      const announcer = parsePeerAddress(body.address as string);
+      for (const cid of validProvides(body.provides)) {
+        this.routes.associate(cid, announcer);
+      }
+    } catch { /* anonymous announce: peers still learned above */ }
     this.sendJson(res, 200, {
       ok: true,
       learned,
       self: this.peers.self ?? null,
       peers: this.peers.list(),
+      provides: this.store.cids().slice(0, MAX_PROVIDES_PER_MESSAGE),
+      names: this.names.list().slice(0, MAX_NAMES_PER_MESSAGE),
+      attestations: this.attestations
+        .list()
+        .slice(0, MAX_ATTESTATIONS_PER_MESSAGE),
     });
   }
 
@@ -373,6 +631,93 @@ export class Bridge {
       this.sendJson(res, 400, { error: 'invalid_json' });
       return null;
     }
+  }
+
+
+  /** Holders vs desired holders for every cid this node knows about. */
+  replicationStatus(): {
+    factor: number;
+    self: string | null;
+    content: { cid: string; holders: string[]; desired: string[] }[];
+  } {
+    const self = this.peers.self;
+    const everyone = self ? [self, ...this.peers.addresses()] : [];
+    const cids = new Set<string>([
+      ...this.store.cids(),
+      ...this.routes.routes().map(r => r.cid),
+    ]);
+    return {
+      factor: this.replicationFactor,
+      self: self ?? null,
+      content: [...cids].map(cid => {
+        const holders = new Set<string>(this.routes.peersFor(cid));
+        if (self && this.store.has(cid)) holders.add(self);
+        return {
+          cid,
+          holders: [...holders],
+          desired: desiredHolders(cid, everyone, this.replicationFactor),
+        };
+      }),
+    };
+  }
+
+
+  /**
+   * Publish a signed name record (L-16). The signature is verified against
+   * the did in the record — only the key owner can move their name, and
+   * only forward (higher seq).
+   */
+  private async publishName(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const verdict = this.announceLimiter.check(callerKey(req));
+    if (!verdict.allowed) {
+      this.sendJson(res, 429, { error: 'rate_limited', retryAfterMs: verdict.retryAfterMs });
+      return;
+    }
+    const body = await this.readJson(req, res);
+    if (body === null) return;
+    const result = this.names.accept(body);
+    if (!result.accepted) {
+      const status =
+        result.reason === 'stale_seq' || result.reason === 'seq_conflict'
+          ? 409
+          : 400;
+      this.sendJson(res, status, { error: result.reason });
+      return;
+    }
+    this.sendJson(res, result.updated ? 201 : 200, {
+      ok: true,
+      updated: result.updated,
+      record: result.record as NameRecord,
+    });
+  }
+
+
+  /**
+   * Publish a signed author attestation (L-17). Verified against the did
+   * in the claim; unsigned content stays first-class, this only adds
+   * transparent provenance.
+   */
+  private async publishAttestation(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const verdict = this.announceLimiter.check(callerKey(req));
+    if (!verdict.allowed) {
+      this.sendJson(res, 429, { error: 'rate_limited', retryAfterMs: verdict.retryAfterMs });
+      return;
+    }
+    const body = await this.readJson(req, res);
+    if (body === null) return;
+    const result = this.attestations.accept(body);
+    if (!result.accepted) {
+      this.sendJson(res, 400, { error: result.reason });
+      return;
+    }
+    this.sendJson(res, result.updated ? 201 : 200, {
+      ok: true,
+      updated: result.updated,
+      attestation: result.attestation as Attestation,
+    });
   }
 
   private respondBytes(res: ServerResponse, bytes: Uint8Array, cid: string): void {

@@ -19,6 +19,9 @@
     },
     {
       "path": "../../packages/discovery"
+    },
+    {
+      "path": "../../packages/provenance"
     }
   ],
   "include": [

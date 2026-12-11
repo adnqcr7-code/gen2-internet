@@ -25,6 +25,7 @@ const node = new Gen2Node({
   backend: new FileStore(storeDir),
   selfAddress: process.env.GEN2_SELF_URL || undefined,
   peers: seedUrls,
+  replicationFactor: Number(process.env.GEN2_REPLICATION_FACTOR ?? 3),
 });
 const actualPort = await node.listen(port);
 
@@ -63,7 +64,8 @@ if (seedUrls.length > 0) {
 }
 
 node.bridge.startGossip(gossipMs);
-if (gossipMs > 0) console.log(`Gossip every ${gossipMs}ms (GEN2_GOSSIP_MS=0 disables)`);
+if (gossipMs > 0) console.log(`Gossip + auto-replication every ${gossipMs}ms (GEN2_GOSSIP_MS=0 disables)`);
+console.log(`Replication factor: ${node.bridge.replicationFactor} copies per cid`);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
