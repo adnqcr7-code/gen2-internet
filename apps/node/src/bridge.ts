@@ -19,6 +19,7 @@ import {
   type GossipRoundResult,
 } from '@gen2/discovery';
 import { serveUi } from './ui.ts';
+import { loadState, saveState } from './persistence.ts';
 import {
   NameStore,
   MAX_NAMES_PER_MESSAGE,
@@ -27,6 +28,7 @@ import {
 import {
   AttestationStore,
   MAX_ATTESTATIONS_PER_MESSAGE,
+  searchAttestations,
   type Attestation,
 } from '@gen2/provenance';
 
@@ -47,6 +49,11 @@ export interface BridgeConfig {
   maxPeers?: number;
   /** Copies of each cid the network should hold (default 3; <=1 disables). */
   replicationFactor?: number;
+  /** State file for peers/names/attestations across restarts (L-18). */
+  stateFile?: string;
+  /** Storage quota ceilings (public seed abuse caps). */
+  maxStoreBytes?: number;
+  maxStoreItems?: number;
 }
 
 const UTF8 = new TextDecoder();
@@ -80,6 +87,8 @@ export interface PublishResult {
  *   GET  /n/:did/:name           -> fetch whatever the name points at
  *   POST /api/attestations       -> publish a signed author claim (L-17)
  *   GET  /api/attestations/:cid  -> verified author claims for a cid
+ *   GET  /api/search?q=...       -> search signed titles/tags (L-19)
+ *   GET  /api/feed               -> latest signed posts + names (for UI)
  *   GET  /health                 -> liveness
  *   GET  /                       -> GEN2 Browser web UI (see ./ui.ts)
  *   GET  /ui/*                   -> compiled UI modules + styles
@@ -103,9 +112,15 @@ export class Bridge {
   private readonly maxPayloadBytes: number;
   private gossipTimer?: ReturnType<typeof setInterval>;
   readonly replicationFactor: number;
+  private readonly stateFile?: string;
+  private saveTimer?: ReturnType<typeof setTimeout>;
 
   constructor(config: BridgeConfig = {}) {
-    this.store = new ContentStore({ backend: config.backend });
+    this.store = new ContentStore({
+      backend: config.backend,
+      maxBytes: config.maxStoreBytes,
+      maxItems: config.maxStoreItems,
+    });
     this.maxPayloadBytes = config.maxPayloadBytes ?? 8 * 1024 * 1024;
     this.limiter = new RateLimiter({
       limit: config.publishLimit ?? 60,
@@ -119,6 +134,51 @@ export class Bridge {
     for (const peer of config.peers ?? []) this.peers.add(peer, 'seed');
     this.replicationFactor =
       config.replicationFactor ?? DEFAULT_REPLICATION_FACTOR;
+    this.stateFile = config.stateFile;
+    if (this.stateFile) this.restoreState();
+  }
+
+  /**
+   * Reload peers/names/attestations from disk. Signed records are
+   * re-verified on the way in (NameStore/AttestationStore.accept), so a
+   * tampered state file cannot inject forged names or claims.
+   */
+  private restoreState(): void {
+    const state = loadState(this.stateFile!);
+    for (const peer of state.peers) {
+      const source =
+        peer.source === 'manual' || peer.source === 'seed'
+          ? peer.source
+          : 'gossip';
+      this.peers.add(peer.address, source);
+    }
+    for (const record of state.names) this.names.accept(record);
+    for (const record of state.attestations) this.attestations.accept(record);
+  }
+
+  /** Persist current peers/names/attestations now (no-op without stateFile). */
+  saveStateNow(): void {
+    if (!this.stateFile) return;
+    saveState(this.stateFile, {
+      version: 1,
+      peers: this.peers
+        .list()
+        .map(p => ({ address: p.address, source: p.source })),
+      names: this.names.list(),
+      attestations: this.attestations.list(),
+    });
+  }
+
+  /** Debounced save after state changes (gossip, names, claims, peers). */
+  private scheduleSave(): void {
+    if (!this.stateFile || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      try {
+        this.saveStateNow();
+      } catch { /* disk trouble must not crash the node */ }
+    }, 250);
+    this.saveTimer.unref?.();
   }
 
   /** Set/override the origin this node advertises to peers. */
@@ -130,8 +190,8 @@ export class Bridge {
    * One gossip round: announce to every known peer and merge who they
    * know. This is how a node that only knew one peer learns the rest.
    */
-  gossipRound(): Promise<GossipRoundResult> {
-    return exchangePeers(this.peers, {
+  async gossipRound(): Promise<GossipRoundResult> {
+    const result = await exchangePeers(this.peers, {
       provides: this.store.cids().slice(0, MAX_PROVIDES_PER_MESSAGE),
       onProvides: (peer, cids) => {
         for (const cid of validProvides(cids)) this.routes.associate(cid, peer);
@@ -151,6 +211,8 @@ export class Bridge {
         }
       },
     });
+    this.scheduleSave();
+    return result;
   }
 
   /**
@@ -391,6 +453,46 @@ export class Bridge {
       return;
     }
 
+    if (req.method === 'GET' && reqUrl.pathname === '/api/feed') {
+      const limit = Math.min(
+        Math.max(Number(reqUrl.searchParams.get('limit') ?? 30) || 30, 1),
+        100,
+      );
+      const posts = this.attestations
+        .list()
+        .sort((x, y) => y.createdAt - x.createdAt)
+        .slice(0, limit)
+        .map(a => ({
+          cid: a.cid,
+          did: a.did,
+          title: a.title,
+          tags: a.tags,
+          aiAssisted: a.aiAssisted,
+          createdAt: a.createdAt,
+          holders: new Set([
+            ...this.routes.peersFor(a.cid),
+            ...(this.store.has(a.cid) && this.peers.self
+              ? [this.peers.self]
+              : this.store.has(a.cid)
+                ? ['self']
+                : []),
+          ]).size,
+        }));
+      this.sendJson(res, 200, {
+        posts,
+        names: this.names.list(),
+        peers: this.peers.list(),
+        contentCount: this.store.cids().length,
+        replicationFactor: this.replicationFactor,
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname === '/api/search') {
+      await this.search(reqUrl, res);
+      return;
+    }
+
     if (req.method === 'GET' && reqUrl.pathname.startsWith('/api/find/')) {
       await this.find(reqUrl.pathname.slice('/api/find/'.length), res);
       return;
@@ -420,7 +522,12 @@ export class Bridge {
         }
       }
     });
-    server.once('close', () => this.stopGossip());
+    server.once('close', () => {
+      this.stopGossip();
+      try {
+        this.saveStateNow();
+      } catch { /* best effort on shutdown */ }
+    });
     server.listen(port);
     return server;
   }
@@ -554,6 +661,7 @@ export class Bridge {
         this.routes.associate(cid, announcer);
       }
     } catch { /* anonymous announce: peers still learned above */ }
+    this.scheduleSave();
     this.sendJson(res, 200, {
       ok: true,
       learned,
@@ -574,6 +682,7 @@ export class Bridge {
     try {
       const address = parsePeerAddress(body.address as string);
       const learned = this.peers.add(address, 'manual');
+      this.scheduleSave();
       this.sendJson(res, learned ? 201 : 200, {
         ok: true,
         learned,
@@ -684,6 +793,7 @@ export class Bridge {
       this.sendJson(res, status, { error: result.reason });
       return;
     }
+    this.scheduleSave();
     this.sendJson(res, result.updated ? 201 : 200, {
       ok: true,
       updated: result.updated,
@@ -713,11 +823,105 @@ export class Bridge {
       this.sendJson(res, 400, { error: result.reason });
       return;
     }
+    this.scheduleSave();
     this.sendJson(res, result.updated ? 201 : 200, {
       ok: true,
       updated: result.updated,
       attestation: result.attestation as Attestation,
     });
+  }
+
+
+  /**
+   * Search signed titles/tags (L-19). Local index first (attestations
+   * learned via gossip), then federate to known peers unless local=1,
+   * merging and deduping by (cid, did). Ranking is transparent:
+   * exact tag > title word > substring, newest first on ties.
+   */
+  private async search(reqUrl: URL, res: ServerResponse): Promise<void> {
+    const query = (reqUrl.searchParams.get('q') ?? '').slice(0, 200);
+    if (!query.trim()) {
+      this.sendJson(res, 400, { error: 'missing_query' });
+      return;
+    }
+    const limit = Math.min(
+      Math.max(Number(reqUrl.searchParams.get('limit') ?? 20) || 20, 1),
+      100,
+    );
+    type Hit = {
+      cid: string;
+      did: string;
+      title?: string;
+      tags?: string[];
+      aiAssisted: boolean;
+      createdAt: number;
+      score: number;
+      holders: string[];
+      name?: string;
+    };
+    const byKey = new Map<string, Hit>();
+    const addHit = (hit: Hit) => {
+      const key = `${hit.cid}|${hit.did}`;
+      const existing = byKey.get(key);
+      if (!existing || hit.score > existing.score) byKey.set(key, hit);
+    };
+    const nameFor = (cid: string): string | undefined => {
+      const record = this.names.list().find(n => n.cid === cid);
+      return record ? `${record.did}/${record.name}` : undefined;
+    };
+    for (const { attestation: a, score } of searchAttestations(
+      this.attestations.list(),
+      query,
+      limit,
+    )) {
+      const holders = new Set<string>(this.routes.peersFor(a.cid));
+      if (this.peers.self && this.store.has(a.cid)) holders.add(this.peers.self);
+      addHit({
+        cid: a.cid,
+        did: a.did,
+        title: a.title,
+        tags: a.tags,
+        aiAssisted: a.aiAssisted,
+        createdAt: a.createdAt,
+        score,
+        holders: [...holders],
+        name: nameFor(a.cid),
+      });
+    }
+    // Names are searchable too, even without an attestation.
+    const q = query.trim().toLowerCase();
+    for (const record of this.names.list()) {
+      if (record.name.includes(q)) {
+        addHit({
+          cid: record.cid,
+          did: record.did,
+          aiAssisted: false,
+          createdAt: record.updatedAt,
+          score: record.name === q ? 8 : 4,
+          holders: this.routes.peersFor(record.cid),
+          name: `${record.did}/${record.name}`,
+        });
+      }
+    }
+    if (reqUrl.searchParams.get('local') !== '1') {
+      await Promise.all(
+        this.peers.addresses().map(async peer => {
+          try {
+            const remote = await fetch(
+              `${peer}/api/search?q=${encodeURIComponent(query)}&limit=${limit}&local=1`,
+              { signal: AbortSignal.timeout(3_000) },
+            );
+            if (!remote.ok) return;
+            const body = (await remote.json()) as { results?: Hit[] };
+            for (const hit of body.results ?? []) addHit(hit);
+          } catch { /* unreachable peer: local results still stand */ }
+        }),
+      );
+    }
+    const results = [...byKey.values()]
+      .sort((x, y) => y.score - x.score || y.createdAt - x.createdAt)
+      .slice(0, limit);
+    this.sendJson(res, 200, { query, results });
   }
 
   private respondBytes(res: ServerResponse, bytes: Uint8Array, cid: string): void {

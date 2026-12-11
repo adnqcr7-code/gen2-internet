@@ -66,7 +66,7 @@ describe('browser-ui', () => {
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type') ?? '', /text\/css/);
     const css = await res.text();
-    assert.ok(css.includes('--bg-0'), 'theme tokens are present');
+    assert.ok(css.includes('--accent'), 'theme tokens are present');
     assert.ok(css.includes('.g2-card'), 'component styles are present');
   });
 

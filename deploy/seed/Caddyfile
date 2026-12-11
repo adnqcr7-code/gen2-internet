@@ -1,0 +1,8 @@
+# Replace seed.example.org with the real seed domain.
+seed.example.org {
+	reverse_proxy 127.0.0.1:4545
+	request_body {
+		max_size 16MB
+	}
+	encode gzip
+}

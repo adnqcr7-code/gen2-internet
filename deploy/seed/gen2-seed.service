@@ -1,0 +1,26 @@
+[Unit]
+Description=GEN2 public seed node (empty doorway)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gen2
+WorkingDirectory=/opt/gen2-internet
+Environment=GEN2_PORT=4545
+Environment=GEN2_STORE_DIR=/var/lib/gen2
+Environment=GEN2_GOSSIP_MS=30000
+Environment=GEN2_MAX_PAYLOAD_BYTES=8388608
+Environment=GEN2_MAX_STORE_BYTES=53687091200
+Environment=GEN2_MAX_STORE_ITEMS=200000
+# Set by install.sh:
+EnvironmentFile=-/etc/gen2-seed.env
+ExecStart=/usr/bin/node --experimental-strip-types apps/node/src/start.ts
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/gen2
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

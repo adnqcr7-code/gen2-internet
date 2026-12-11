@@ -6,7 +6,8 @@ A research-grade monorepo for a cleaner, user-first Internet architecture.
 
 - Free basic participation.
 - User-controlled identity and data.
-- AI is allowed as a tool, but automated abuse is constrained by behavior.
+- Human-first: no AI features, no AI ranking, no generated feed. AI is not
+  part of the product; at most, an author may disclose it in signed metadata.
 - Content provenance is transparent rather than surveillance-based.
 - Voluntary payments are optional.
 - No single company should be required to operate the network.
@@ -20,7 +21,9 @@ discovery (nodes exchange peer lists — no central directory), and
 auto-replication (every cid kept on 3 nodes, so content survives a node
 going offline), and signed names (`<did>/blog` mutable pointers only the
 key owner can move — no registrar), and signed publishing (author
-attestations with AI disclosure, verified against the author's key). Still
+attestations verified against the author's key), and
+persistence (peers, names and claims survive restarts, re-verified on load),
+and search over signed titles/tags with transparent ranking. Still
 intentionally incomplete: most other subsystems are placeholders.
 
 ## Start

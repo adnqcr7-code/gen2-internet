@@ -209,6 +209,39 @@ content remains first-class — provenance is transparent information for
 readers and ranking, never a publishing gate (L-9). A claim proves the
 key holder *claimed* authorship; it cannot prove they created it first.
 
+### L-18. Node state persists across restarts, re-verified on load
+
+**Decision:** peers, signed name records, and author attestations are
+saved to a state file (`GEN2_STATE_FILE`, default `<store>/state.json`)
+with atomic tmp+rename writes, debounced after changes and flushed on
+shutdown. On boot the file is re-verified entry by entry — names and
+attestations must pass signature verification, peer addresses must parse —
+so a tampered or corrupt state file degrades to starting with whatever
+verifies, never to forged state or a crash. Routing hints are not
+persisted; they rebuild from gossip `provides`.
+
+### L-19. Search over signed metadata, transparent ranking
+
+**Decision:** attestations may carry a signed `title` and `tags`
+(`gen2-attest-v2` domain; v1 records without metadata keep verifying).
+Only verified attestations are indexed, so search metadata cannot be
+spoofed onto someone else's content. `GET /api/search?q=` searches the
+local index (learned via gossip), matches signed names too, and federates
+to known peers (`local=1` stops recursion), deduping by (cid, did).
+Ranking is transparent and replaceable — exact tag > title word >
+substring, newest first on ties — with no engagement signals. This is
+provenance-based discovery instead of an algorithmic feed.
+
+### L-20. Human-first: AI is not a GEN2 feature
+
+**Decision (Adnan, 2026-12-10):** GEN2 has way less AI. No AI features
+in the core or the UI — no generation, no assistant, no AI ranking or
+recommendation, no AI badges or prompts. The `aiAssisted` field stays in
+the attestation format only as optional signed disclosure metadata for
+authors who choose to declare it via the SDK; the product never promotes,
+requires, or displays it. Discovery stays human: names, tags, search,
+and people you follow.
+
 ---
 
 ## Resolved Open Questions
@@ -289,6 +322,15 @@ L-8/L-11 imply public versioned protocol changes; the concrete mechanism
 ---
 
 ## Changelog
+
+- **2026-12-10:** search (L-19): signed title/tags on attestations,
+  `GET /api/search` with peer federation, SDK `search()`; verified live
+  (published on A, found by tag from B) and in tests.
+
+- **2026-12-10:** persistence (L-18): peers/names/attestations saved to
+  `state.json` (atomic writes), re-verified on load, restored counts
+  logged at boot; verified live across a real restart and against a
+  tampered state file in tests.
 
 - **2026-12-10:** signed publishing (L-17): attestations in
   `@gen2/provenance`, `POST /api/attestations`,

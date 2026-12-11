@@ -244,6 +244,8 @@ export class NodeClient {
       did: string;
       aiAssisted?: boolean;
       derivedFrom?: string;
+      title?: string;
+      tags?: string[];
       note?: string;
     },
     secretKey: SecretKeyBytes,
@@ -266,6 +268,29 @@ export class NodeClient {
       cid: string;
       attestations: Attestation[];
     };
+  }
+
+  /** Search signed titles/tags across this node and its peers (L-19). */
+  async search(
+    query: string,
+    limit = 20,
+  ): Promise<{
+    query: string;
+    results: {
+      cid: string;
+      did: string;
+      title?: string;
+      tags?: string[];
+      aiAssisted: boolean;
+      score: number;
+      holders: string[];
+      name?: string;
+    }[];
+  }> {
+    const res = await this.request(
+      `/api/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+    );
+    return (await this.json(res)) as Awaited<ReturnType<NodeClient['search']>>;
   }
 
   /** Simple liveness probe. */

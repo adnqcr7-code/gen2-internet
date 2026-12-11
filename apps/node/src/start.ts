@@ -26,12 +26,27 @@ const node = new Gen2Node({
   selfAddress: process.env.GEN2_SELF_URL || undefined,
   peers: seedUrls,
   replicationFactor: Number(process.env.GEN2_REPLICATION_FACTOR ?? 3),
+  stateFile: resolve(
+    process.env.GEN2_STATE_FILE ?? `${storeDir}/state.json`,
+  ),
+  maxPayloadBytes: process.env.GEN2_MAX_PAYLOAD_BYTES
+    ? Number(process.env.GEN2_MAX_PAYLOAD_BYTES)
+    : undefined,
+  maxStoreBytes: process.env.GEN2_MAX_STORE_BYTES
+    ? Number(process.env.GEN2_MAX_STORE_BYTES)
+    : undefined,
+  maxStoreItems: process.env.GEN2_MAX_STORE_ITEMS
+    ? Number(process.env.GEN2_MAX_STORE_ITEMS)
+    : undefined,
 });
 const actualPort = await node.listen(port);
 
 console.log(`GEN2 node listening on http://127.0.0.1:${actualPort}`);
 console.log(`Browser UI   : http://127.0.0.1:${actualPort}/`);
 console.log(`Store dir    : ${storeDir}`);
+console.log(
+  `Restored     : ${node.bridge.peers.size} peer(s), ${node.bridge.names.size} name(s), ${node.bridge.attestations.size} attestation(s)`,
+);
 console.log(`Bundle       : @gen2/node (protocol + storage + security + identity)`);
 
 const gossipMs = Number(process.env.GEN2_GOSSIP_MS ?? 30_000);

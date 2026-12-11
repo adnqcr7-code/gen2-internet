@@ -20,6 +20,35 @@ export interface CidsResult {
   size: number;
 }
 
+export interface FeedPost {
+  cid: string;
+  did: string;
+  title?: string;
+  tags?: string[];
+  aiAssisted: boolean;
+  createdAt: number;
+  holders: number;
+}
+
+export interface FeedResult {
+  posts: FeedPost[];
+  names: { name: string; did: string; cid: string; seq: number }[];
+  peers: { address: string; source: string }[];
+  contentCount: number;
+  replicationFactor: number;
+}
+
+export interface SearchHit {
+  cid: string;
+  did: string;
+  title?: string;
+  tags?: string[];
+  aiAssisted: boolean;
+  score: number;
+  holders: string[];
+  name?: string;
+}
+
 export interface MirrorResult {
   cid: string;
   mirrored: boolean;
@@ -93,6 +122,32 @@ export class BridgeClient {
       signal,
     });
     return this.readJson<MirrorResult>(res, 201);
+  }
+
+  async feed(limit = 30): Promise<FeedResult> {
+    const res = await fetch(`${this.baseUrl}/api/feed?limit=${limit}`);
+    return this.readJson<FeedResult>(res, 200);
+  }
+
+  async search(query: string, limit = 30): Promise<{ query: string; results: SearchHit[] }> {
+    const res = await fetch(
+      `${this.baseUrl}/api/search?q=${encodeURIComponent(query)}&limit=${limit}`,
+    );
+    return this.readJson(res, 200);
+  }
+
+  async attestations(cid: string): Promise<{ cid: string; attestations: unknown[] }> {
+    const res = await fetch(`${this.baseUrl}/api/attestations/${cid}`);
+    return this.readJson(res, 200);
+  }
+
+  async postAttestation(record: unknown): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/attestations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+    if (!res.ok) throw new BridgeError(res.status, await this.readErrorCode(res));
   }
 
   private async readJson<T>(res: Response, expected: number): Promise<T> {

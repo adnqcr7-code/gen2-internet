@@ -8,7 +8,6 @@ import { BrowserState } from './state.ts';
 import { loadSettings, saveSettings, type BrowserSettings } from './settings.ts';
 import { escapeHtml, parseCidInput, parseNodeUrl, shortId } from './security.ts';
 import { navigate, routeHref, startRouter, type Route } from './router.ts';
-import { mountAddressBar } from './components/address-bar.ts';
 import { mountNetworkStatus } from './components/network-status.ts';
 import { mountIdentityBadge } from './components/identity-badge.ts';
 import { mountContentCard } from './components/content-card.ts';
@@ -30,7 +29,7 @@ import {
   looksLikeText,
 } from './content.ts';
 import {
-  buildEnvelope,
+  buildAttestation,
   envelopePayload,
   parseEnvelope,
   verifyStoredBytes,
@@ -64,13 +63,42 @@ export class App {
   start(): void {
     this.root.classList.add('g2-shell');
     this.root.innerHTML = '';
-    this.root.appendChild(this.renderTopbar());
+    this.root.appendChild(this.renderSidebar());
+    const column = document.createElement('div');
+    column.className = 'g2-column';
+    column.appendChild(this.renderTopbar());
     this.main = document.createElement('main');
     this.main.className = 'g2-main';
     this.main.id = 'g2-main';
-    this.root.appendChild(this.main);
-    this.root.appendChild(this.renderFooter());
+    column.appendChild(this.main);
+    column.appendChild(this.renderFooter());
+    this.root.appendChild(column);
     startRouter(route => this.renderRoute(route));
+  }
+
+  private renderSidebar(): HTMLElement {
+    const aside = document.createElement('aside');
+    aside.className = 'g2-sidebar';
+    aside.innerHTML = `
+      <a class="g2-brand" href="#/" aria-label="GEN2 home">
+        <span class="g2-brand-mark">G2</span>
+        <span class="g2-brand-name">GEN2</span>
+      </a>
+      <nav class="g2-nav" aria-label="Primary">
+        <a href="#/" data-nav="home"><span class="g2-nav-icon">⌂</span>Home</a>
+        <a href="#/explore" data-nav="explore"><span class="g2-nav-icon">⌕</span>Explore</a>
+        <a href="#/publish" data-nav="publish"><span class="g2-nav-icon">✎</span>Publish</a>
+        <a href="#/peers" data-nav="peers"><span class="g2-nav-icon">⬡</span>Network</a>
+        <a href="#/identity" data-nav="identity"><span class="g2-nav-icon">◉</span>Identity</a>
+      </nav>
+      <div class="g2-sidebar-foot">
+        <span data-slot="identity"></span>
+        <span data-slot="net"></span>
+      </div>`;
+    this.identityHost = aside.querySelector('[data-slot="identity"]') as HTMLElement;
+    mountIdentityBadge(this.identityHost, () => this.state.snapshot.activeIdentityDid);
+    mountNetworkStatus(aside.querySelector('[data-slot="net"]') as HTMLElement, () => this.client);
+    return aside;
   }
 
   // ----- shell -----
@@ -79,25 +107,19 @@ export class App {
     const header = document.createElement('header');
     header.className = 'g2-topbar';
     header.innerHTML = `
-      <a class="g2-brand" href="#/" aria-label="GEN2 home">
-        <span class="g2-brand-mark">G2</span>
-        <span class="g2-brand-name">GEN2<small>browser</small></span>
-      </a>
-      <nav class="g2-nav" aria-label="Primary">
-        <a href="#/" data-nav="home">Home</a>
-        <a href="#/publish" data-nav="publish">Publish</a>
-        <a href="#/explore" data-nav="explore">Explore</a>
-        <a href="#/peers" data-nav="peers">Peers</a>
-        <a href="#/identity" data-nav="identity">Identity</a>
-      </nav>
-      <span class="g2-topbar-spacer"></span>
-      <span data-slot="address"></span>
-      <span data-slot="identity"></span>
-      <span data-slot="net"></span>`;
-    mountAddressBar(header.querySelector('[data-slot="address"]') as HTMLElement);
-    this.identityHost = header.querySelector('[data-slot="identity"]') as HTMLElement;
-    mountIdentityBadge(this.identityHost, () => this.state.snapshot.activeIdentityDid);
-    mountNetworkStatus(header.querySelector('[data-slot="net"]') as HTMLElement, () => this.client);
+      <form class="g2-searchbar" data-slot="search">
+        <span class="g2-search-icon">⌕</span>
+        <input type="search" placeholder="Search titles, tags, names — or paste a g2… address" aria-label="Search GEN2" />
+      </form>
+      <a class="g2-btn primary" href="#/publish">Publish</a>`;
+    const form = header.querySelector('[data-slot="search"]') as HTMLFormElement;
+    form.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const q = (form.querySelector('input') as HTMLInputElement).value.trim();
+      if (!q) return;
+      const cid = parseCidInput(q);
+      navigate(cid ? { name: 'view', cid } : { name: 'explore', query: q });
+    });
     return header;
   }
 
@@ -138,7 +160,7 @@ export class App {
     const alive = (): boolean => token === this.viewToken;
     switch (route.name) {
       case 'home':
-        this.renderHome(this.main);
+        this.renderHome(this.main, alive);
         break;
       case 'publish':
         this.renderPublish(this.main, alive);
@@ -183,55 +205,96 @@ export class App {
 
   // ----- home -----
 
-  private renderHome(host: HTMLElement): void {
+  private renderHome(host: HTMLElement, alive: () => boolean): void {
     const hero = document.createElement('section');
     hero.className = 'g2-hero';
     hero.innerHTML = `
-      <h1>Browse the <span class="grad">content-addressed</span> web</h1>
-      <p>Every page on GEN2 lives at the hash of its bytes — <span class="mono">g2…</span> —
-      not on somebody's server. This browser talks to your local node, verifies every
-      byte it shows you, and lets you publish without an account.</p>
-      <div class="g2-actions">
-        <a class="g2-btn primary" href="#/publish">Publish something</a>
-        <a class="g2-btn ghost" href="#/explore">Explore the node</a>
+      <h1>The web, addressed by content.</h1>
+      <p>Pages live at the hash of their bytes, signed by their authors,
+      copied across nodes — no accounts, no tracking, no feed deciding
+      what you see.</p>
+      <div class="g2-stats" data-slot="stats">
+        <div class="g2-stat"><strong>–</strong><span>peers known</span></div>
+        <div class="g2-stat"><strong>–</strong><span>items stored</span></div>
+        <div class="g2-stat"><strong>–</strong><span>signed posts</span></div>
+        <div class="g2-stat"><strong>–</strong><span>names</span></div>
       </div>`;
     host.appendChild(hero);
 
-    const grid = document.createElement('div');
-    grid.className = 'g2-grid cols-3';
-    grid.style.marginTop = '14px';
-    grid.innerHTML = `
-      <div class="g2-card"><h2>Address <span class="tag">hash</span></h2>
-        <p class="g2-muted g2-small">Paste any <span class="mono">g2…</span> id into the address bar.
-        Same bytes, same address — on every node, forever.</p></div>
-      <div class="g2-card"><h2>Verify <span class="tag">local</span></h2>
-        <p class="g2-muted g2-small">The browser re-hashes everything it fetches and shows a
-        badge only when the bytes match the address.</p></div>
-      <div class="g2-card"><h2>Sign <span class="tag">optional</span></h2>
-        <p class="g2-muted g2-small">Create a <span class="mono">did:gen2:</span> identity and sign
-        publishes. Signatures prove authorship — never truth.</p></div>`;
-    host.appendChild(grid);
+    const feedHead = document.createElement('div');
+    feedHead.className = 'g2-section-head';
+    feedHead.innerHTML = `<h2>Latest on the network</h2>
+      <a href="#/explore">Explore all</a>`;
+    host.appendChild(feedHead);
+    const feed = document.createElement('div');
+    feed.className = 'g2-feed';
+    feed.innerHTML = `<p class="g2-muted">Loading from your node…</p>`;
+    host.appendChild(feed);
 
-    const recent = this.state.snapshot.recentCids;
-    if (recent.length > 0) {
-      const card = document.createElement('section');
-      card.className = 'g2-card';
-      card.style.marginTop = '14px';
-      card.innerHTML = `<h2>Recent in this browser</h2>`;
-      const list = document.createElement('div');
-      list.className = 'g2-list';
-      card.appendChild(list);
-      host.appendChild(card);
-      for (const cid of recent.slice(0, 8)) {
-        const item = document.createElement('div');
-        list.appendChild(item);
-        void mountContentCard(item, {
-          cid,
-          client: this.client,
-          compact: this.settings.compactCids,
+    void (async () => {
+      try {
+        const data = await this.client.feed(30);
+        if (!alive()) return;
+        const stats = hero.querySelector('[data-slot="stats"]') as HTMLElement;
+        const values = [
+          data.peers.length,
+          data.contentCount,
+          data.posts.length,
+          data.names.length,
+        ];
+        stats.querySelectorAll('strong').forEach((el, i) => {
+          el.textContent = String(values[i] ?? 0);
         });
+        if (data.posts.length === 0) {
+          feed.innerHTML = `<div class="g2-empty">
+            <p>Nothing signed on this node yet.</p>
+            <a class="g2-btn primary" href="#/publish">Publish the first post</a></div>`;
+          return;
+        }
+        feed.innerHTML = '';
+        for (const post of data.posts) feed.appendChild(this.postCard(post));
+      } catch {
+        if (!alive()) return;
+        feed.innerHTML = `<div class="g2-alert error">Your node is not reachable.
+          Start it, or point Settings at another node under Network.</div>`;
       }
-    }
+    })();
+  }
+
+  /** One signed post as a feed card. */
+  private postCard(post: {
+    cid: string;
+    did: string;
+    title?: string;
+    tags?: string[];
+    aiAssisted: boolean;
+    createdAt: number;
+    holders?: number;
+    name?: string;
+  }): HTMLElement {
+    const card = document.createElement('article');
+    card.className = 'g2-post';
+    const when = new Date(post.createdAt).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+    });
+    const tags = (post.tags ?? [])
+      .map(
+        t =>
+          `<a class="g2-tag" href="#/explore?q=${encodeURIComponent(t)}">${escapeHtml(t)}</a>`,
+      )
+      .join('');
+    card.innerHTML = `
+      <a class="g2-post-title" href="${routeHref({ name: 'view', cid: post.cid })}">
+        ${escapeHtml(post.title ?? 'Untitled post')}</a>
+      <div class="g2-post-meta">
+        <span class="mono">${escapeHtml(shortId(post.did))}</span>
+        <span>${when}</span>
+        ${typeof post.holders === 'number' ? `<span>${post.holders} cop${post.holders === 1 ? 'y' : 'ies'}</span>` : ''}
+        ${post.name ? `<span class="mono">${escapeHtml(post.name.split('/').pop() ?? '')}</span>` : ''}
+      </div>
+      ${tags ? `<div class="g2-tags">${tags}</div>` : ''}`;
+    return card;
   }
 
   // ----- publish -----
@@ -245,11 +308,15 @@ export class App {
     const card = document.createElement('section');
     card.className = 'g2-card';
     card.innerHTML = `
+      <div class="g2-field"><label for="g2-pub-title">Title</label>
+        <input id="g2-pub-title" type="text" maxlength="120" placeholder="What is this?" /></div>
       <div class="g2-field"><label for="g2-pub-text">Content</label>
-        <textarea id="g2-pub-text" class="code" placeholder='{"hello": "gen2"} — or plain text'></textarea></div>
+        <textarea id="g2-pub-text" class="code" placeholder="Write something worth keeping…"></textarea></div>
+      <div class="g2-field"><label for="g2-pub-tags">Tags</label>
+        <input id="g2-pub-tags" type="text" placeholder="music, lofi, notes" /></div>
       <div class="g2-kv"><dt>Live address</dt><dd data-slot="cid">—</dd></div>
       <div class="g2-field"><label style="display:flex;gap:8px;align-items:center;text-transform:none;font-size:13.5px">
-        <input type="checkbox" data-slot="sign" /> Sign with my identity</label></div>
+        <input type="checkbox" data-slot="sign" /> Sign with my identity (title + tags included)</label></div>
       <div class="g2-actions">
         <button type="button" class="g2-btn primary" data-act="publish">Publish to node</button>
       </div>
@@ -293,28 +360,42 @@ export class App {
         }
         const bytes = encodeText(raw);
         const wantSign = signBox.checked && !signBox.disabled;
-        let payload = bytes;
+        const payload = bytes;
         let signerDid: string | null = null;
-        if (wantSign) {
-          const identities = listIdentities();
-          const identity = identities.find(i => i.did === activeDid) ?? null;
-          if (!identity) {
-            toast('Active identity is gone — publishing unsigned', 'error');
-          } else {
-            try {
-              const sig = await signWithIdentity(identity, bytes);
-              signerDid = identity.did;
-              payload = buildEnvelope(bytes, identity.did, sig);
-            } catch {
-              toast('Signing failed in this browser — publishing unsigned', 'error');
-            }
-          }
+        const identity = wantSign
+          ? (listIdentities().find(i => i.did === activeDid) ?? null)
+          : null;
+        if (wantSign && !identity) {
+          toast('Active identity is gone — publishing unsigned', 'error');
+        } else if (identity) {
+          signerDid = identity.did;
         }
         const ok = await confirmPublish(payload.byteLength, signerDid !== null);
         if (!ok || !alive()) return;
         publishBtn.disabled = true;
         try {
           const res = await this.client.publish(payload);
+          if (identity) {
+            const title =
+              (card.querySelector('#g2-pub-title') as HTMLInputElement).value.trim() ||
+              undefined;
+            const tags = (card.querySelector('#g2-pub-tags') as HTMLInputElement).value
+              .split(',')
+              .map(t => t.trim().toLowerCase())
+              .filter(Boolean)
+              .slice(0, 8);
+            const record = await buildAttestation(
+              {
+                cid: res.cid,
+                did: identity.did,
+                aiAssisted: false,
+                title,
+                tags: tags.length ? tags : undefined,
+              },
+              b => signWithIdentity(identity, b),
+            );
+            await this.client.postAttestation(record);
+          }
           this.state.rememberCid(res.cid);
           resultSlot.innerHTML = `
             <div class="g2-alert ok">Published ${formatBytes(res.size)} as
@@ -471,7 +552,36 @@ export class App {
   // ----- explore -----
 
   private renderExplore(host: HTMLElement, initialQuery: string, alive: () => boolean): void {
-    this.viewHead(host, 'Explore', 'Everything stored on this node. Click an address to verify and read it.');
+    this.viewHead(
+      host,
+      initialQuery ? `Results for “${initialQuery}”` : 'Explore',
+      initialQuery
+        ? 'Signed titles and tags across your node and its peers. Ranking: exact tag, then title — no engagement algorithm.'
+        : 'Everything stored on this node. Click an address to verify and read it.',
+    );
+    if (initialQuery) {
+      const feed = document.createElement('div');
+      feed.className = 'g2-feed';
+      feed.innerHTML = `<p class="g2-muted">Searching…</p>`;
+      host.appendChild(feed);
+      void (async () => {
+        try {
+          const { results } = await this.client.search(initialQuery);
+          if (!alive()) return;
+          feed.innerHTML = results.length
+            ? ''
+            : `<div class="g2-empty"><p>No signed post matches “${escapeHtml(initialQuery)}” yet.</p></div>`;
+          for (const hit of results) {
+            feed.appendChild(
+              this.postCard({ ...hit, holders: hit.holders.length, createdAt: Date.now() }),
+            );
+          }
+        } catch {
+          if (alive()) feed.innerHTML = `<div class="g2-alert error">Search failed — node unreachable.</div>`;
+        }
+      })();
+      return;
+    }
     const card = document.createElement('section');
     card.className = 'g2-card';
     card.innerHTML = `<div data-slot="search"></div><div class="g2-list" data-slot="list"></div>

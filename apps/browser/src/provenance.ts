@@ -103,3 +103,48 @@ export async function verifyStoredBytes(
   }
   return { integrityOk, provenance: await checkProvenance(bytes) };
 }
+
+/**
+ * Build a signed author attestation (SPEC L-17/L-19) in the browser.
+ * Canonical bytes must match packages/provenance exactly: v2 domain when
+ * title/tags are present, v1 otherwise. The signature is base32.
+ */
+export async function buildAttestation(
+  input: {
+    cid: string;
+    did: string;
+    aiAssisted: boolean;
+    title?: string;
+    tags?: string[];
+  },
+  sign: (bytes: Uint8Array) => Promise<Uint8Array>,
+): Promise<Record<string, unknown>> {
+  const { base32Encode } = await import('./content.ts');
+  const createdAt = Date.now();
+  const title = input.title?.trim() || undefined;
+  const tags = input.tags?.length ? input.tags : undefined;
+  const base = [
+    input.did,
+    input.cid,
+    'author',
+    input.aiAssisted ? 'ai-assisted' : 'no-ai',
+    '',
+    '',
+    String(createdAt),
+  ];
+  const lines =
+    title === undefined && tags === undefined
+      ? ['gen2-attest-v1', ...base]
+      : ['gen2-attest-v2', ...base, title ?? '', (tags ?? []).join(',')];
+  const signature = await sign(encodeText(lines.join('\n')));
+  return {
+    cid: input.cid,
+    did: input.did,
+    kind: 'author',
+    aiAssisted: input.aiAssisted,
+    ...(title ? { title } : {}),
+    ...(tags ? { tags } : {}),
+    createdAt,
+    signature: base32Encode(signature),
+  };
+}

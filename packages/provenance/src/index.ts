@@ -8,3 +8,8 @@ export {
   type AttestationVerifyResult,
   type AttestationAcceptResult,
 } from './attestation.ts';
+export {
+  scoreAttestation,
+  searchAttestations,
+  type SearchHit,
+} from './search.ts';
