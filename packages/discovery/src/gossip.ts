@@ -220,6 +220,8 @@ export async function exchangePeers(
     onNames?: (peer: PeerAddress, records: unknown[]) => void;
     /** Signed attestations to announce (opaque; verified by caller). */
     attestations?: unknown[];
+    profiles?: unknown[];
+    onProfiles?: (peer: string, records: unknown[]) => void;
     /** Called with each peer's announced attestations (unverified). */
     onAttestations?: (peer: PeerAddress, records: unknown[]) => void;
   } = {},
@@ -244,6 +246,7 @@ export async function exchangePeers(
             provides: opts.provides ?? [],
             names: opts.names ?? [],
             attestations: opts.attestations ?? [],
+            profiles: opts.profiles ?? [],
           }),
           signal: controller.signal,
         });
@@ -254,6 +257,7 @@ export async function exchangePeers(
           provides?: unknown;
           names?: unknown;
           attestations?: unknown;
+          profiles?: unknown;
         };
         learned += book.add(body.self, 'gossip') ? 1 : 0;
         learned += book.merge(body.peers, 'gossip');

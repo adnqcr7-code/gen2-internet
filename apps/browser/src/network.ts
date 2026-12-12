@@ -32,6 +32,7 @@ export interface FeedPost {
 
 export interface FeedResult {
   posts: FeedPost[];
+  profiles?: Record<string, { username: string; bio?: string }>;
   names: { name: string; did: string; cid: string; seq: number }[];
   peers: { address: string; source: string }[];
   contentCount: number;
@@ -147,6 +148,15 @@ export class BridgeClient {
     const res = await fetch(`${this.baseUrl}/api/replies/${cid}`);
     if (!res.ok) throw new BridgeError(res.status, await this.readErrorCode(res));
     return (await res.json()) as never;
+  }
+
+  async postProfile(record: unknown): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/api/profiles`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+    if (!res.ok) throw new BridgeError(res.status, await this.readErrorCode(res));
   }
 
   async postName(record: unknown): Promise<void> {

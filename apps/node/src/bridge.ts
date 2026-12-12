@@ -27,7 +27,9 @@ import {
   dhtId,
   RoutingTable,
   lanAddress,
+  RelayHub,
   exchangePeers,
+  isRelayId,
   parsePeerAddress,
   type GossipRoundResult,
 } from '@gen2/discovery';
@@ -36,6 +38,8 @@ import { loadState, saveState } from './persistence.ts';
 import {
   NameStore,
   MAX_NAMES_PER_MESSAGE,
+  MAX_PROFILES_PER_MESSAGE,
+  ProfileStore,
   type NameRecord,
 } from '@gen2/identity';
 import {
@@ -71,6 +75,10 @@ export interface BridgeConfig {
   lan?: boolean;
   /** G2TP transport UDP port (L-26); 0/undefined disables in tests. */
   udpPort?: number;
+  /** Relay origin for home users behind routers (L-32), e.g. the seed. */
+  relayUrl?: string;
+  /** Stable relay id (default: random per boot). */
+  relayId?: string;
 }
 
 const UTF8 = new TextDecoder();
@@ -125,6 +133,8 @@ export class Bridge {
   readonly names = new NameStore();
   /** Verified author attestations (signed publishing, L-17). */
   readonly attestations = new AttestationStore();
+  /** Verified signed profiles — account usernames (L-31). */
+  readonly profiles = new ProfileStore();
   private readonly limiter: RateLimiter;
   private readonly announceLimiter: RateLimiter;
   private readonly maxPayloadBytes: number;
@@ -137,6 +147,12 @@ export class Bridge {
   private readonly udpPort: number;
   private g2tp: G2tpNode | null = null;
   readonly dht: DhtNode;
+  /** Mailbox for home nodes relaying through this node (L-32). */
+  readonly relayHub = new RelayHub();
+  private readonly relayUrl?: string;
+  private readonly relayId: string;
+  private relayTimer?: ReturnType<typeof setInterval>;
+  relayAddress: string | null = null;
 
   constructor(config: BridgeConfig = {}) {
     this.store = new ContentStore({
@@ -159,6 +175,12 @@ export class Bridge {
       config.replicationFactor ?? DEFAULT_REPLICATION_FACTOR;
     this.lanEnabled = config.lan ?? false;
     this.udpPort = config.udpPort ?? 0;
+    this.relayUrl = config.relayUrl?.replace(/\/$/, '');
+    this.relayId =
+      config.relayId && isRelayId(config.relayId)
+        ? config.relayId
+        : Math.random().toString(36).slice(2, 10) +
+          Math.random().toString(36).slice(2, 10);
     this.dht = new DhtNode({
       rpc: {
         findNode: async (peer, targetId) =>
@@ -190,6 +212,7 @@ export class Bridge {
     }
     for (const record of state.names) this.names.accept(record);
     for (const record of state.attestations) this.attestations.accept(record);
+    for (const record of state.profiles ?? []) this.profiles.accept(record);
   }
 
   /** Persist current peers/names/attestations now (no-op without stateFile). */
@@ -202,6 +225,7 @@ export class Bridge {
         .map(p => ({ address: p.address, source: p.source })),
       names: this.names.list(),
       attestations: this.attestations.list(),
+      profiles: this.profiles.list(),
     });
   }
 
@@ -271,6 +295,12 @@ export class Bridge {
       onAttestations: (_peer, records) => {
         for (const record of records.slice(0, MAX_ATTESTATIONS_PER_MESSAGE)) {
           this.attestations.accept(record);
+        }
+      },
+      profiles: this.profiles.list().slice(0, MAX_PROFILES_PER_MESSAGE),
+      onProfiles: (_peer, records) => {
+        for (const record of records.slice(0, MAX_PROFILES_PER_MESSAGE)) {
+          this.profiles.accept(record);
         }
       },
     });
@@ -509,6 +539,41 @@ export class Bridge {
       return;
     }
 
+    if (reqUrl.pathname.startsWith('/relay/')) {
+      await this.relayForward(req, reqUrl, res);
+      return;
+    }
+    if (req.method === 'POST' && reqUrl.pathname === '/api/relay/register') {
+      const body = await this.readJson(req, res);
+      if (body === null) return;
+      const ok = this.relayHub.register(body.id as string);
+      this.sendJson(res, ok ? 200 : 400, { ok });
+      return;
+    }
+    if (req.method === 'GET' && reqUrl.pathname === '/api/relay/poll') {
+      const id = reqUrl.searchParams.get('id') ?? '';
+      if (!this.relayHub.isRegistered(id)) {
+        this.sendJson(res, 404, { error: 'not_registered' });
+        return;
+      }
+      this.sendJson(res, 200, { requests: this.relayHub.poll(id) });
+      return;
+    }
+    if (req.method === 'POST' && reqUrl.pathname === '/api/relay/respond') {
+      const bytes = await readBody(req, 16 * 1024 * 1024);
+      if (bytes === null) { this.sendJson(res, 413, { error: 'payload_too_large' }); return; }
+      try {
+        const body = JSON.parse(UTF8.decode(bytes)) as any;
+        const ok = this.relayHub.respond(body.reqId, {
+          status: Number(body.status) || 200,
+          contentType: String(body.contentType ?? 'application/octet-stream'),
+          bodyB64: String(body.bodyB64 ?? ''),
+        });
+        this.sendJson(res, ok ? 200 : 404, { ok });
+      } catch { this.sendJson(res, 400, { error: 'invalid_json' }); }
+      return;
+    }
+
     if (req.method === 'GET' && reqUrl.pathname.startsWith('/stream/')) {
       await this.streamVideo(req, reqUrl, res);
       return;
@@ -562,6 +627,25 @@ export class Bridge {
       return;
     }
 
+    if (req.method === 'POST' && reqUrl.pathname === '/api/profiles') {
+      const body = await this.readJson(req, res);
+      if (body === null) return;
+      const result = this.profiles.accept(body);
+      if (!result.accepted) {
+        this.sendJson(res, 400, { error: result.reason ?? 'invalid_profile' });
+        return;
+      }
+      this.scheduleSave();
+      this.sendJson(res, 201, { ok: true, profile: this.profiles.get(body.did as string) });
+      return;
+    }
+    if (req.method === 'GET' && reqUrl.pathname.startsWith('/api/profiles/')) {
+      const did = decodeURIComponent(reqUrl.pathname.slice('/api/profiles/'.length));
+      const profile = this.profiles.get(did);
+      this.sendJson(res, profile ? 200 : 404, profile ?? { error: 'profile_not_found' });
+      return;
+    }
+
     if (req.method === 'GET' && reqUrl.pathname === '/api/feed') {
       const limit = Math.min(
         Math.max(Number(reqUrl.searchParams.get('limit') ?? 30) || 30, 1),
@@ -597,6 +681,9 @@ export class Bridge {
         }));
       this.sendJson(res, 200, {
         posts,
+        profiles: Object.fromEntries(
+          this.profiles.list().map(p => [p.did, { username: p.username, bio: p.bio }]),
+        ),
         names: this.names.list(),
         peers: this.peers.list(),
         contentCount: this.store.cids().length,
@@ -655,6 +742,7 @@ export class Bridge {
           },
         });
       }
+      this.startRelayClient(actualPort);
       if (this.lanEnabled && !this.lanDiscovery) {
         this.lanDiscovery = new LanDiscovery({
           httpPort: actualPort,
@@ -666,6 +754,7 @@ export class Bridge {
       }
     });
     server.once('close', () => {
+      if (this.relayTimer) clearInterval(this.relayTimer);
       this.stopGossip();
       this.lanDiscovery?.stop();
       this.lanDiscovery = null;
@@ -802,6 +891,11 @@ export class Bridge {
         this.attestations.accept(record);
       }
     }
+    if (Array.isArray(body.profiles)) {
+      for (const record of body.profiles.slice(0, MAX_PROFILES_PER_MESSAGE)) {
+        this.profiles.accept(record);
+      }
+    }
     try {
       const announcer = parsePeerAddress(body.address as string);
       for (const cid of validProvides(body.provides)) {
@@ -819,6 +913,7 @@ export class Bridge {
       attestations: this.attestations
         .list()
         .slice(0, MAX_ATTESTATIONS_PER_MESSAGE),
+      profiles: this.profiles.list().slice(0, MAX_PROFILES_PER_MESSAGE),
     });
   }
 
@@ -1162,6 +1257,83 @@ export class Bridge {
     res.end(bytes);
   }
 
+
+
+  /** Forward /relay/<id>/<path> to the home node via its mailbox. */
+  private async relayForward(req: IncomingMessage, reqUrl: URL, res: ServerResponse): Promise<void> {
+    const match = reqUrl.pathname.match(/^\/relay\/([a-z0-9]{8,64})(\/.*)?$/);
+    if (!match || !this.relayHub.isRegistered(match[1]!)) {
+      this.sendJson(res, 404, { error: 'relay_node_offline' });
+      return;
+    }
+    const body = (await readBody(req, this.maxPayloadBytes)) ?? new Uint8Array();
+    const path = (match[2] ?? '/') + reqUrl.search;
+    const response = await this.relayHub.request(match[1]!, req.method ?? 'GET', path, body);
+    if (!response) {
+      this.sendJson(res, 504, { error: 'relay_timeout' });
+      return;
+    }
+    const bytes = Buffer.from(response.bodyB64, 'base64');
+    res.writeHead(response.status, {
+      'Content-Type': response.contentType,
+      'Content-Length': String(bytes.byteLength),
+    });
+    res.end(bytes);
+  }
+
+  /** Home side: register with the relay and serve queued requests. */
+  private startRelayClient(actualPort: number): void {
+    if (!this.relayUrl) return;
+    const relay = this.relayUrl;
+    const id = this.relayId;
+    this.relayAddress = `${relay}/relay/${id}`;
+    // Our reachable address is the relay address — gossip announces it.
+    this.setSelfAddress(this.relayAddress);
+    const tick = async () => {
+      try {
+        await fetch(`${relay}/api/relay/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+          signal: AbortSignal.timeout(5_000),
+        });
+        const poll = await fetch(`${relay}/api/relay/poll?id=${id}`, {
+          signal: AbortSignal.timeout(5_000),
+        });
+        if (!poll.ok) return;
+        const { requests } = (await poll.json()) as {
+          requests: { reqId: string; method: string; path: string; bodyB64: string }[];
+        };
+        for (const r of requests) {
+          try {
+            const local = await fetch(`http://127.0.0.1:${actualPort}${r.path}`, {
+              method: r.method,
+              headers: { 'Content-Type': 'application/json' },
+              body: r.method === 'GET' || r.method === 'HEAD'
+                ? undefined
+                : Buffer.from(r.bodyB64, 'base64'),
+              signal: AbortSignal.timeout(10_000),
+            });
+            const bytes = new Uint8Array(await local.arrayBuffer());
+            await fetch(`${relay}/api/relay/respond`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                reqId: r.reqId,
+                status: local.status,
+                contentType: local.headers.get('content-type') ?? 'application/octet-stream',
+                bodyB64: Buffer.from(bytes).toString('base64'),
+              }),
+              signal: AbortSignal.timeout(5_000),
+            });
+          } catch { /* requester times out cleanly */ }
+        }
+      } catch { /* relay unreachable: retry next tick */ }
+    };
+    void tick();
+    this.relayTimer = setInterval(() => void tick(), 1_000);
+    this.relayTimer.unref?.();
+  }
 
   /** Stream a GEN2 video (L-28) with HTTP Range, chunk by chunk. */
   private async streamVideo(

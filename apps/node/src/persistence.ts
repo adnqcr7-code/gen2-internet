@@ -17,6 +17,7 @@ export interface PersistedState {
   peers: { address: string; source: string }[];
   names: unknown[];
   attestations: unknown[];
+  profiles: unknown[];
 }
 
 export const EMPTY_STATE: PersistedState = {
@@ -24,6 +25,7 @@ export const EMPTY_STATE: PersistedState = {
   peers: [],
   names: [],
   attestations: [],
+  profiles: [],
 };
 
 /** Load persisted state; missing/corrupt files yield empty state. */
@@ -48,6 +50,7 @@ export function loadState(file: string): PersistedState {
       : [],
     names: Array.isArray(raw.names) ? raw.names : [],
     attestations: Array.isArray(raw.attestations) ? raw.attestations : [],
+    profiles: Array.isArray(raw.profiles) ? raw.profiles : [],
   };
 }
 

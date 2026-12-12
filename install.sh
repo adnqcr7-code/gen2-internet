@@ -37,7 +37,8 @@ cat > "$HOME/.local/bin/gen2" << WRAP
 # Start your GEN2 node and open it in the browser.
 cd "$GEN2_HOME"
 GEN2_STORE_DIR="\${GEN2_STORE_DIR:-$GEN2_HOME/.gen2-store}" \\
-GEN2_PEERS="\${GEN2_PEERS:-$GEN2_SEED}" \\
+GEN2_PEERS="\${GEN2_PEERS:-$GEN2_SEED}" \
+GEN2_RELAY="\${GEN2_RELAY:-$GEN2_SEED}" \\
 exec node apps/node/src/start.ts
 WRAP
 chmod +x "$HOME/.local/bin/gen2"

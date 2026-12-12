@@ -32,3 +32,4 @@ export {
   type DhtContact,
   type DhtRpc,
 } from './dht.ts';
+export { RelayHub, isRelayId, type RelayRequest, type RelayResponse } from './relay.ts';

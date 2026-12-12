@@ -148,3 +148,58 @@ export async function verifyForDid(
     return false;
   }
 }
+
+/**
+ * GEN2 account (SPEC L-31): username + password IS the account.
+ * The key is derived from them (PBKDF2, 600k rounds) — same username
+ * and password on any device = same account. No server holds it,
+ * nobody can reset it, a weak password can be guessed: use a strong one.
+ */
+export async function accountIdentity(
+  username: string,
+  password: string,
+): Promise<StoredIdentity> {
+  const name = username.trim();
+  if (!/^[a-z0-9][a-z0-9._-]{1,31}$/i.test(name)) {
+    throw new Error('Username: 2-32 letters, numbers, . _ -');
+  }
+  if (password.length < 8) throw new Error('Password needs 8+ characters. Longer is safer.');
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const seed = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: enc.encode(`gen2-account-v1:${name.toLowerCase()}`),
+        iterations: 600_000,
+        hash: 'SHA-256',
+      },
+      base,
+      256,
+    ),
+  );
+  // Ed25519 PKCS8 wrapper around the 32-byte seed.
+  const pkcs8 = new Uint8Array([
+    0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70,
+    0x04, 0x22, 0x04, 0x20, ...seed,
+  ]);
+  const privateKey = await crypto.subtle.importKey(
+    'pkcs8', pkcs8.buffer as ArrayBuffer, { name: 'Ed25519' }, true, ['sign'],
+  );
+  const privateJwk = await crypto.subtle.exportKey('jwk', privateKey);
+  const x = privateJwk.x;
+  if (!x) throw new Error('account key derivation failed');
+  const rawPub = Uint8Array.from(
+    atob(x.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0),
+  );
+  const identity: StoredIdentity = {
+    did: didFromRawPublicKey(rawPub),
+    label: name,
+    privateJwk,
+    publicJwk: { kty: 'OKP', crv: 'Ed25519', x },
+    createdAt: Date.now(),
+  };
+  const list = readStored();
+  writeStored([identity, ...list.filter(i => i.did !== identity.did)]);
+  return identity;
+}

@@ -15,6 +15,7 @@ import {
 } from '@gen2/discovery';
 import {
   createNameRecord,
+  createProfileRecord,
   type NameRecord,
   type SecretKeyBytes,
 } from '@gen2/identity';
@@ -371,6 +372,20 @@ export class NodeClient {
     if (!isContentId(parentCid)) throw new TypeError('invalid cid');
     const res = await this.request(`/api/replies/${parentCid}`);
     return (await this.json(res)) as never;
+  }
+
+  /** Publish your signed profile / username (L-31). */
+  async publishProfile(
+    input: { did: string; username: string; bio?: string },
+    secretKey: SecretKeyBytes,
+  ): Promise<void> {
+    const record = createProfileRecord(input, secretKey);
+    const res = await this.request('/api/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+    await this.json(res);
   }
 
   /** Search signed titles/tags across this node and its peers (L-19). */

@@ -42,5 +42,9 @@ export function parsePeerAddress(input: string): PeerAddress {
     throw new TypeError(`peer address must use http(s), got ${url.protocol}`);
   }
   const origin = url.origin; // scheme://host:port
+  // Relay address (L-32): <relay origin>/relay/<id> reaches a home
+  // node behind a router. Everything else must be a bare origin.
+  const relay = url.pathname.match(/^\/relay\/([a-z0-9]{8,64})\/?$/);
+  if (relay) return `${origin}/relay/${relay[1]}` as PeerAddress;
   return origin as PeerAddress;
 }

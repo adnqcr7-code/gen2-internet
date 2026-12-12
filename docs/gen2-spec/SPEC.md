@@ -350,6 +350,28 @@ public seed address bakes into the installer (`GEN2_SEED`) when the
 seed launches; until then nodes find each other by LAN discovery or
 manual peer address. Joining must never need an account.
 
+### L-31. Accounts: username + password, no company
+
+**Decision:** people get accounts, not raw keys. Username + password
+derive the account key on-device (PBKDF2 600k rounds, salted by
+username) — same credentials on any device = same account, nothing
+stored by any server, nobody can reset or ban it. A signed profile
+record carries the username so people see humans, not did codes;
+usernames are claims, not globally unique (no registrar). Weak
+passwords can be guessed — the UI says use a strong one. Direction
+(2026-12-11): GEN2 is the internet ready to use, not a YouTube clone;
+core readiness beats platform features.
+
+### L-32. Relay for home users
+
+**Decision:** home routers block incoming connections, so a home
+node's address is `<relay>/relay/<id>`. The home node polls the relay
+(outgoing only), executes queued requests locally, posts responses
+back. Any public node (the seed first) can relay; the relay is a
+mailbox, not an owner — content stays hash-verified end to end.
+Gossip, fetch, sites and names all work through the relay address
+unchanged. `GEN2_RELAY=<seed>`; the installer sets it from the seed.
+
 ---
 
 ## Resolved Open Questions

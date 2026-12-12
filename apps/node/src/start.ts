@@ -38,6 +38,8 @@ const node = new Gen2Node({
   maxStoreItems: process.env.GEN2_MAX_STORE_ITEMS
     ? Number(process.env.GEN2_MAX_STORE_ITEMS)
     : undefined,
+  relayUrl: process.env.GEN2_RELAY || undefined,
+  relayId: process.env.GEN2_RELAY_ID || undefined,
   lan: process.env.GEN2_LAN !== '0',
   udpPort:
     process.env.GEN2_UDP === '0'

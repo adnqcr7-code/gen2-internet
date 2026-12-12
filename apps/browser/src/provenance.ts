@@ -164,3 +164,17 @@ export async function buildNameRecord(
   const signature = await sign(canonical);
   return { ...input, updatedAt, signature: base32Encode(signature) };
 }
+
+/** Build a signed profile record (SPEC L-31) in the browser. */
+export async function buildProfile(
+  input: { did: string; username: string },
+  sign: (bytes: Uint8Array) => Promise<Uint8Array>,
+): Promise<Record<string, unknown>> {
+  const { base32Encode } = await import('./content.ts');
+  const updatedAt = Date.now();
+  const canonical = encodeText(
+    ['gen2-profile-v1', input.did, input.username, '', String(updatedAt)].join('\n'),
+  );
+  const signature = await sign(canonical);
+  return { did: input.did, username: input.username, updatedAt, signature: base32Encode(signature) };
+}

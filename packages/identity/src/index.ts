@@ -26,3 +26,12 @@ export type {
   type NameVerifyResult,
   type NameAcceptResult,
 } from './names.ts';
+export {
+  createProfileRecord,
+  verifyProfileRecord,
+  canonicalProfileBytes,
+  isValidUsername,
+  ProfileStore,
+  MAX_PROFILES_PER_MESSAGE,
+  type ProfileRecord,
+} from './profile.ts';

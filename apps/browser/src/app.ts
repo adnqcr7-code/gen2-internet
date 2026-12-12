@@ -31,12 +31,14 @@ import {
 import {
   buildAttestation,
   buildNameRecord,
+  buildProfile,
   envelopePayload,
   parseEnvelope,
   verifyStoredBytes,
 } from './provenance.ts';
 import {
   ed25519Supported,
+  accountIdentity,
   generateIdentity,
   listIdentities,
   removeIdentity,
@@ -103,7 +105,7 @@ export class App {
         <a href="#/explore" data-nav="explore"><span class="g2-nav-icon">⌕</span>Explore</a>
         <a href="#/publish" data-nav="publish"><span class="g2-nav-icon">✎</span>Publish</a>
         <a href="#/peers" data-nav="peers"><span class="g2-nav-icon">⬡</span>Network</a>
-        <a href="#/identity" data-nav="identity"><span class="g2-nav-icon">◉</span>Identity</a>
+        <a href="#/identity" data-nav="identity"><span class="g2-nav-icon">◉</span>Account</a>
       </nav>
       <div class="g2-sidebar-foot">
         <span data-slot="identity"></span>
@@ -147,7 +149,7 @@ export class App {
     const footer = document.createElement('footer');
     footer.className = 'g2-footer';
     footer.innerHTML = `
-      <span>GEN2 Browser prototype · content-addressed, no accounts, no tracking</span>
+      <span>GEN2 Browser prototype · your account, your content, no tracking</span>
       <span class="mono" data-slot="node"></span>`;
     const slot = footer.querySelector('[data-slot="node"]') as HTMLElement;
     const sync = (): void => {
@@ -240,7 +242,7 @@ export class App {
     hero.innerHTML = `
       <h1>The web, addressed by content.</h1>
       <p>Pages live at the hash of their bytes, signed by their authors,
-      copied across nodes — no accounts, no tracking, no feed deciding
+      copied across nodes — your account, no tracking, no feed deciding
       what you see.</p>
       <div class="g2-stats" data-slot="stats">
         <div class="g2-stat"><strong>–</strong><span>peers known</span></div>
@@ -313,7 +315,7 @@ export class App {
             return;
           }
           feed.innerHTML = '';
-          for (const post of posts) feed.appendChild(this.postCard(post));
+          for (const post of posts) feed.appendChild(this.postCard(post, data.profiles));
           const end = document.createElement('p');
           end.className = 'g2-caught-up';
           end.textContent =
@@ -335,7 +337,8 @@ export class App {
   }
 
   /** One signed post as a feed card. */
-  private postCard(post: {
+  private postCard(
+    post: {
     cid: string;
     did: string;
     title?: string;
@@ -344,8 +347,10 @@ export class App {
     createdAt: number;
     holders?: number;
     name?: string;
-    replies?: number;
-  }): HTMLElement {
+      replies?: number;
+    },
+    profiles?: Record<string, { username: string }>,
+  ): HTMLElement {
     const card = document.createElement('article');
     card.className = 'g2-post';
     const when = new Date(post.createdAt).toLocaleDateString(undefined, {
@@ -362,7 +367,7 @@ export class App {
       <a class="g2-post-title" href="${(post.tags ?? []).includes('video') ? `#/watch/${post.cid}` : routeHref({ name: 'view', cid: post.cid })}">
         ${escapeHtml(post.title ?? 'Untitled post')}</a>
       <div class="g2-post-meta">
-        <a class="mono" href="#/person/${encodeURIComponent(post.did)}">${escapeHtml(shortId(post.did))}</a>
+        <a href="#/person/${encodeURIComponent(post.did)}">${escapeHtml(profiles?.[post.did]?.username ?? shortId(post.did))}</a>
         <span>${when}</span>
         ${typeof post.holders === 'number' ? `<span>${post.holders} cop${post.holders === 1 ? 'y' : 'ies'}</span>` : ''}
         ${post.name ? `<span class="mono">${escapeHtml(post.name.split('/').pop() ?? '')}</span>` : ''}
@@ -1125,8 +1130,8 @@ export class App {
     void alive;
     this.viewHead(
       host,
-      'Identity',
-      'Your keys live only in this browser. A did:gen2: is the hash of your public key — no registry, no signup.',
+      'Account',
+      'Your account is yours: username + password, same on any device, no company holds it.',
     );
     const grid = document.createElement('div');
     grid.className = 'g2-grid cols-2';
@@ -1134,16 +1139,20 @@ export class App {
 
     const listCard = document.createElement('section');
     listCard.className = 'g2-card';
-    listCard.innerHTML = `<h2>Your identities</h2><div data-slot="list"></div>`;
+    listCard.innerHTML = `<h2>Accounts on this device</h2><div data-slot="list"></div>`;
     grid.appendChild(listCard);
 
     const newCard = document.createElement('section');
     newCard.className = 'g2-card';
     newCard.innerHTML = `
-      <h2>New identity</h2>
-      <div class="g2-field"><label for="g2-id-label">Label</label>
-        <input id="g2-id-label" type="text" placeholder="e.g. ada" maxlength="40" /></div>
-      <div class="g2-actions"><button type="button" class="g2-btn primary" data-act="create">Generate key</button></div>
+      <h2>Your GEN2 account</h2>
+      <p class="g2-small g2-muted">Username + password is your account — same on any
+      device, no company holds it, nobody can reset it. Use a strong password.</p>
+      <div class="g2-field"><label for="g2-id-label">Username</label>
+        <input id="g2-id-label" type="text" placeholder="e.g. adnan" maxlength="32" autocomplete="username" /></div>
+      <div class="g2-field"><label for="g2-id-pass">Password</label>
+        <input id="g2-id-pass" type="password" placeholder="8+ characters, longer is safer" autocomplete="current-password" /></div>
+      <div class="g2-actions"><button type="button" class="g2-btn primary" data-act="create">Create account / Log in</button></div>
       <p class="g2-small g2-muted" data-slot="support"></p>`;
     grid.appendChild(newCard);
     const labelInput = newCard.querySelector('input') as HTMLInputElement;
@@ -1160,7 +1169,7 @@ export class App {
       const identities = listIdentities();
       const active = this.state.snapshot.activeIdentityDid;
       if (identities.length === 0) {
-        list.innerHTML = `<p class="g2-muted g2-small">No identities yet. Generate one to start signing publishes.</p>`;
+        list.innerHTML = `<p class="g2-muted g2-small">No account on this device yet. Create one below — or log in with your username and password.</p>`;
         return;
       }
       list.innerHTML = '';
@@ -1213,14 +1222,24 @@ export class App {
       () => {
         void (async () => {
           try {
-            const identity = await generateIdentity(labelInput.value || 'anonymous');
+            const pass = (newCard.querySelector('#g2-id-pass') as HTMLInputElement).value;
+            const identity = await accountIdentity(labelInput.value, pass);
             this.state.setActiveIdentity(identity.did);
             this.refreshIdentityBadge();
+            // Publish signed profile so people see the username, not a code.
+            try {
+              const profile = await buildProfile(
+                { did: identity.did, username: identity.label },
+                b => signWithIdentity(identity, b),
+              );
+              await this.client.postProfile(profile);
+            } catch { /* node offline: profile publishes next login */ }
             labelInput.value = '';
-            toast('Identity created and activated', 'ok');
+            (newCard.querySelector('#g2-id-pass') as HTMLInputElement).value = '';
+            toast(`Logged in as ${identity.label}`, 'ok');
             draw();
-          } catch {
-            toast('Ed25519 is not available in this browser', 'error');
+          } catch (err) {
+            toast(err instanceof Error ? err.message : 'Account failed', 'error');
           }
         })();
       },
